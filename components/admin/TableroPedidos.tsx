@@ -1,7 +1,7 @@
 'use client';
 
 import { textoMod } from '@/lib/admin/modificadores';
-import { BellRing, Check, ChefHat, Clock, Flame, Martini, Printer, QrCode, Send, UserRound, Wallet, X, Zap } from 'lucide-react';
+import { BellRing, Check, ChefHat, ChevronRight, Clock, Flame, Martini, Printer, QrCode, Send, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useSesion } from '@/components/admin/Sesion';
@@ -39,13 +39,16 @@ function agrupar(items: Item[]): Pedido[] {
 }
 
 const minutos = (iso: string) => (Date.now() - new Date(iso).getTime()) / 60_000;
+/** «cocina», «barra» o «cocina y barra» según lo que lleva el pedido */
+const destinoTexto = (est: string[]) => (est.includes('cocina') && est.includes('barra') ? 'cocina y barra' : est.includes('cocina') ? 'cocina' : 'barra');
 const MOTIVOS = ['Se agotó, ¿quieres otra cosa?', 'Ya te lo tomó tu mesero', 'Pedido repetido', 'La cocina ya cerró'];
 
 /**
- * La pantalla principal de quien atiende, en tres partes:
- *   1. Estado general: cuánto hay por aceptar, en cocina, en barra, listos, la espera, por cobrar y lo cobrado.
- *   2. Fila por aceptar: lo que llega (QR y lo de cocina de los mesoneros) en orden de llegada.
- *   3. Zona de comandas: todo lo aceptado (En cola → Preparando → Listos → Pidieron la cuenta), filtrable y ordenable.
+ * La pantalla principal de quien atiende: el camino de cada pedido en 4 pasos, con un solo botón grande en cada tarjeta.
+ *   1. Recibir: lo que llega (QR y lo de cocina de los mesoneros) → «Mandar» y sale la comanda a cocina / barra.
+ *   2. Preparando: lo que está en cocina y barra → «¡Listo!».
+ *   3. Llevar a la mesa → «Entregado».
+ *   4. Cobrar: las mesas que pidieron la cuenta → «Cobrar».
  */
 export function TableroPedidos() {
   const router = useRouter();
@@ -131,7 +134,7 @@ export function TableroPedidos() {
   const aceptar = (p: PedidoQR, cuentaId: number | null = null) => {
     if (cuentaId == null && p.cuentas_abiertas.length > 1 && !p.cuenta_nueva && !p.cuenta_destino) return setElegirCuenta(p);
     setElegirCuenta(null);
-    return hacer(`qr-${p.id}`, () => adm(`/pedidos-qr/${p.id}/aceptar`, { method: 'POST', body: { cuenta_id: cuentaId } }), `${p.mesa_tipo === 'barra' ? 'Barra' : `Mesa ${p.mesa_numero}`}: aceptado`);
+    return hacer(`qr-${p.id}`, () => adm(`/pedidos-qr/${p.id}/aceptar`, { method: 'POST', body: { cuenta_id: cuentaId } }), `${p.mesa_tipo === 'barra' ? 'Barra' : `Mesa ${p.mesa_numero}`}: enviado a ${destinoTexto([...new Set(p.resumen.map((l) => l.estacion))])}`);
   };
   const estado = (g: Pedido, ids: number[], nuevo: 'preparando' | 'listo' | 'entregado', ok?: string) =>
     hacer(`${g.clave}-${nuevo}`, () => adm('/comandas/lote', { method: 'POST', body: { ids, estado: nuevo } }), ok);
@@ -142,92 +145,110 @@ export function TableroPedidos() {
   const cambiarAjuste = (clave: 'qr_auto_aceptar' | 'cocina_pasa_por_barra', valor: boolean) =>
     hacer(`aj-${clave}`, async () => ajustes.setDatos(await adm('/config/operacion', { method: 'PUT', body: { [clave]: valor } })));
 
+  // El camino de cada pedido, en 4 pasos: recibir → preparar → llevar → cobrar
+  const enPreparacion = [...enCola, ...preparando].sort((a, b) => (orden === 'mesa' ? a.lugar.localeCompare(b.lugar, 'es', { numeric: true }) : 0) || a.desde.localeCompare(b.desde));
+  const PASOS = [
+    { id: 'recibir', n: fila.length, titulo: 'Recibir', sub: fila.length ? 'pedidos nuevos' : 'nada nuevo', icono: <BellRing size={20} />, color: 'sky' as Color },
+    { id: 'preparar', n: enCurso.length, titulo: 'Preparando', sub: `cocina ${unidades('cocina')} · barra ${unidades('barra')}`, icono: <Flame size={20} />, color: (masViejo > 20 ? 'red' : 'gold') as Color },
+    { id: 'llevar', n: listosTotal, titulo: 'Llevar', sub: 'listos para la mesa', icono: <Send size={20} />, color: 'venom' as Color },
+    { id: 'cobrar', n: cola.datos?.length ?? 0, titulo: 'Cobrar', sub: 'pidieron la cuenta', icono: <Wallet size={20} />, color: 'violet' as Color },
+  ];
+  const ir = (id: string) => document.getElementById(`paso-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const recibirTodo = () => hacer('todo', async () => {
+    for (const f of fila) {
+      if (f.tipo === 'qr') await adm(`/pedidos-qr/${f.p.id}/aceptar`, { method: 'POST', body: { cuenta_id: null } });
+      else await adm('/comandas/enviar-cocina', { method: 'POST', body: { ids: f.g.items.map((i) => i.id) } });
+    }
+  }, `${fila.length} pedidos enviados a cocina y barra`);
+  const puedeTodo = fila.length > 1 && fila.every((f) => f.tipo === 'barra' || f.p.cuentas_abiertas.length <= 1 || f.p.cuenta_nueva || f.p.cuenta_destino);
+
   return (
     <div>
-      {/* Automatización: lo que el sistema hace solo */}
-      {es('gerente') && ajustes.datos && (
-        <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-gold/15 bg-gold/5 px-4 py-2.5 text-sm">
-          <span className="flex items-center gap-1.5 text-gold-light"><Zap size={15} /> Automático</span>
-          <Interruptor activo={ajustes.datos.qr_auto_aceptar} onCambio={(v) => cambiarAjuste('qr_auto_aceptar', v)} etiqueta="Aceptar solos los pedidos del QR" />
-          <Interruptor activo={!ajustes.datos.cocina_pasa_por_barra} onCambio={(v) => cambiarAjuste('cocina_pasa_por_barra', !v)} etiqueta="Lo de cocina de los mesoneros va directo a cocina" />
-        </div>
-      )}
-
-      {/* ============================================================ Estado general */}
-      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
-        <Cifra titulo="Por aceptar" valor={fila.length} sub={fila.length ? 'esperando en la fila' : 'nada esperando'} alerta={fila.length > 0} color="sky" />
-        <Cifra titulo="Cocina" valor={unidades('cocina')} sub="platos en curso" alerta={unidades('cocina') > 0} color="gold" />
-        <Cifra titulo="Barra" valor={unidades('barra')} sub="bebidas en curso" alerta={unidades('barra') > 0} color="venom" />
-        <Cifra titulo="Listos" valor={listosTotal} sub="por llevar a la mesa" alerta={listosTotal > 0} color="venom" />
-        <Cifra titulo="Espera" valor={`${esperaProm} min`} sub={masViejo ? `el más viejo: ${masViejo} min` : 'sin pedidos en curso'} alerta={masViejo > 20} color={masViejo > 20 ? 'red' : 'gold'} />
-        <Cifra titulo="Pidieron la cuenta" valor={cola.datos?.length ?? 0} alerta={(cola.datos?.length ?? 0) > 0} color="violet" />
-        <Cifra titulo="Cuentas abiertas" valor={diario.datos?.totales.cuentas_abiertas ?? '—'} sub={diario.datos ? `${dinero(diario.datos.totales.por_cobrar, diario.datos.moneda)} por cobrar` : undefined} color="gold" />
-        <Cifra titulo="Cobrado hoy" valor={diario.datos ? dinero(diario.datos.totales.cobrado, diario.datos.moneda) : '—'} sub={diario.datos ? `${diario.datos.totales.cuentas_cobradas} cuentas · ver caja →` : undefined} color="venom" onClick={() => router.push('/admin/caja')} />
+      {/* ============================================================ El camino: 4 pasos con su cantidad */}
+      <div className="mb-2 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {PASOS.map((p, k) => (
+          <button key={p.id} onClick={() => ir(p.id)}
+            className={`relative flex items-center gap-3 rounded-2xl border-2 px-3 py-2.5 text-left transition hover:brightness-110 ${p.n ? `${COLORES[p.color].borde} bg-white/[.04]` : 'border-white/5 bg-[#03100b]'}`}>
+            <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${p.n ? `${COLORES[p.color].burbuja} text-void` : 'bg-white/5 text-smoke'} ${p.n && k === 0 ? 'animate-pulse' : ''}`}>{p.icono}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[11px] tracking-wider text-smoke uppercase">{k + 1}. {p.titulo}</span>
+              <span className="block truncate text-xs text-smoke">{p.sub}</span>
+            </span>
+            <span className={`font-display text-4xl leading-none tabular-nums ${p.n ? COLORES[p.color].titulo : 'text-smoke/50'}`}>{p.n}</span>
+            {k < 3 && <ChevronRight size={18} className="absolute top-1/2 -right-3.5 z-10 hidden -translate-y-1/2 text-gold/40 lg:block" />}
+          </button>
+        ))}
+      </div>
+      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-smoke">
+        <span className={masViejo > 20 ? 'font-semibold text-red-300' : ''}><Clock size={12} className="mr-1 inline" />Espera {esperaProm} min{masViejo ? ` · el más viejo ${masViejo} min` : ''}</span>
+        {diario.datos && <span>{diario.datos.totales.cuentas_abiertas} cuentas abiertas · {dinero(diario.datos.totales.por_cobrar, diario.datos.moneda)} por cobrar</span>}
+        {diario.datos && <button onClick={() => router.push('/admin/caja')} className="text-venom hover:underline">Cobrado hoy {dinero(diario.datos.totales.cobrado, diario.datos.moneda)} →</button>}
+        {/* Automatización: lo que el sistema hace solo */}
+        {es('gerente') && ajustes.datos && (
+          <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="flex items-center gap-1 text-gold-light"><Zap size={13} /> Automático:</span>
+            <Interruptor activo={ajustes.datos.qr_auto_aceptar} onCambio={(v) => cambiarAjuste('qr_auto_aceptar', v)} etiqueta={<span className="text-xs">Recibir solos los del QR</span>} />
+            <Interruptor activo={!ajustes.datos.cocina_pasa_por_barra} onCambio={(v) => cambiarAjuste('cocina_pasa_por_barra', !v)} etiqueta={<span className="text-xs">Mesoneros mandan directo a cocina</span>} />
+          </span>
+        )}
       </div>
 
-      {/* ============================================================ Fila por aceptar */}
-      <section className={`mb-4 rounded-3xl border-2 p-3 ${fila.length ? 'border-sky-400/60 bg-sky-400/5' : 'border-white/5 bg-[#03100b]'}`}>
-        <h2 className="mb-2 flex flex-wrap items-center gap-2 px-1 font-display text-lg text-sky-200">
-          <BellRing size={18} className={fila.length ? 'animate-bounce' : ''} /> Fila por aceptar
-          <span className={`grid h-7 min-w-7 place-items-center rounded-full px-2 text-sm font-bold ${fila.length ? 'bg-sky-400 text-void' : 'bg-white/10 text-smoke'}`}>{fila.length}</span>
-          <span className="text-xs font-normal text-smoke">en orden de llegada · al aceptarlos pasan a la zona de comandas</span>
-        </h2>
-        {!fila.length ? (
-          <p className="px-1 py-2 text-sm text-smoke">Nada esperando. Los pedidos del QR y lo que manden los mesoneros para cocina aparecen aquí con sonido.</p>
-        ) : (
-          <div className="flex snap-x gap-3 overflow-x-auto pb-1">
-            {fila.map((f, k) => (
-              <div key={f.tipo === 'qr' ? `qr-${f.p.id}` : `b-${f.g.clave}`} className="w-72 shrink-0 snap-start">
-                {f.tipo === 'qr' ? (
-                  <Tarjeta color="sky" numero={k + 1} lugar={f.p.mesa_tipo === 'barra' ? 'Barra' : `Mesa ${f.p.mesa_numero}`} cliente={f.p.nombre_cliente}
-                    etiqueta={<><QrCode size={12} /> Pidió desde el QR · {dinero(f.p.total, f.p.moneda)}</>} desde={f.p.creado_en}>
+      {/* ============================================================ 1. Recibir */}
+      <section id="paso-recibir" className={`mb-4 scroll-mt-20 rounded-3xl border-2 p-3 ${fila.length ? 'border-sky-400/60 bg-sky-400/5' : 'border-white/5 bg-[#03100b]'}`}>
+        <div className="flex flex-wrap items-center gap-2 px-1">
+          <h2 className="flex items-center gap-2 font-display text-xl text-sky-200">
+            <BellRing size={19} className={fila.length ? 'animate-bounce' : ''} /> 1. Recibir pedidos
+          </h2>
+          <span className="text-xs text-smoke">{fila.length ? 'Revisa y toca «Mandar»: sale la comanda a cocina y barra' : 'Nada nuevo. Lo del QR y lo de los mesoneros llega aquí con sonido.'}</span>
+          {puedeTodo && (
+            <Boton variante="oro" tam="lg" className="ml-auto" cargando={ocupado === 'todo'} onClick={recibirTodo}>
+              <Send size={17} /> Mandar los {fila.length}
+            </Boton>
+          )}
+        </div>
+        {fila.length > 0 && (
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {fila.map((f, k) => {
+              if (f.tipo === 'qr') {
+                const est = [...new Set(f.p.resumen.map((l) => l.estacion))];
+                return (
+                  <Tarjeta key={`qr-${f.p.id}`} color="sky" numero={k + 1} lugar={f.p.mesa_tipo === 'barra' ? 'Barra' : `Mesa ${f.p.mesa_numero}`} cliente={f.p.nombre_cliente}
+                    etiqueta={<><QrCode size={12} /> Pidió el cliente por QR · {dinero(f.p.total, f.p.moneda)}</>} desde={f.p.creado_en}>
                     {f.p.cuenta_nueva ? <p className="mb-1.5 rounded-lg bg-orange-500/15 px-2 py-1 text-xs font-semibold text-orange-200">Clientes nuevos · cuenta aparte</p>
                       : f.p.destino_numero ? <p className="mb-1.5 rounded-lg bg-venom/15 px-2 py-1 text-xs text-venom">Se suma a {f.p.destino_numero}</p>
                       : f.p.cuentas_abiertas.length === 1 ? <p className="mb-1.5 rounded-lg bg-white/5 px-2 py-1 text-xs text-smoke">Va a {f.p.cuentas_abiertas[0].numero}{f.p.cuentas_abiertas[0].nombre_cliente ? ` · ${f.p.cuentas_abiertas[0].nombre_cliente}` : ''}</p> : null}
-                    <ul className="space-y-1">
+                    <ul className="space-y-1.5">
                       {f.p.resumen.map((l, x) => (
-                        <li key={x}>
-                          <Linea cantidad={l.cantidad} nombre={l.nombre} presentacion={l.presentacion} estacion={l.estacion}
-                            extra={[...l.detalle, ...(l.notas ? [`“${l.notas}”`] : [])]} />
-                        </li>
+                        <li key={x}><Linea grande cantidad={l.cantidad} nombre={l.nombre} presentacion={l.presentacion} estacion={l.estacion} extra={[...l.detalle, ...(l.notas ? [`“${l.notas}”`] : [])]} /></li>
                       ))}
-                      {f.p.nota && <li className="text-xs text-sky-200">“{f.p.nota}”</li>}
+                      {f.p.nota && <li className="text-sm text-sky-200">“{f.p.nota}”</li>}
                     </ul>
-                    <div className="mt-2 grid grid-cols-[auto_1fr] gap-2">
-                      <Boton onClick={() => { setRechazar(f.p); setMotivo(''); }} aria-label="Rechazar"><X size={16} /></Boton>
-                      <Boton variante="oro" cargando={ocupado === `qr-${f.p.id}`} onClick={() => aceptar(f.p)}><Check size={17} /> Aceptar</Boton>
+                    <div className="mt-3 grid grid-cols-[auto_1fr] gap-2">
+                      <Boton tam="lg" onClick={() => { setRechazar(f.p); setMotivo(''); }} aria-label="Rechazar" title="Rechazar"><X size={18} /></Boton>
+                      <Boton variante="oro" tam="lg" cargando={ocupado === `qr-${f.p.id}`} onClick={() => aceptar(f.p)}>
+                        <Send size={17} /> Mandar a {destinoTexto(est)}
+                      </Boton>
                     </div>
                   </Tarjeta>
-                ) : (
-                  <Tarjeta color="orange" numero={k + 1} lugar={f.g.lugar} cliente={f.g.cliente} etiqueta={<><ChefHat size={12} /> {f.g.mesonero ?? 'Mesonero'} · para cocina</>} desde={f.g.desde}
-                    onAbrir={() => router.push(`/admin/cuenta/${f.g.cuenta_id}`)}>
-                    <ul className="space-y-1">{f.g.items.map((i) => <li key={i.id}><LineaItem i={i} /></li>)}</ul>
-                    <Boton variante="oro" className="mt-2 w-full" cargando={ocupado === `env-${f.g.clave}`}
-                      onClick={() => hacer(`env-${f.g.clave}`, () => adm('/comandas/enviar-cocina', { method: 'POST', body: { ids: f.g.items.map((i) => i.id) } }), `${f.g.lugar}: enviado a cocina`)}>
-                      <Printer size={16} /> Enviar a cocina
-                    </Boton>
-                  </Tarjeta>
-                )}
-              </div>
-            ))}
-            {fila.length > 1 && fila.every((f) => f.tipo === 'barra' || f.p.cuentas_abiertas.length <= 1) && (
-              <button onClick={() => hacer('todo', async () => {
-                for (const f of fila) {
-                  if (f.tipo === 'qr') await adm(`/pedidos-qr/${f.p.id}/aceptar`, { method: 'POST', body: { cuenta_id: null } });
-                  else await adm('/comandas/enviar-cocina', { method: 'POST', body: { ids: f.g.items.map((i) => i.id) } });
-                }
-              }, `${fila.length} pedidos aceptados`)} disabled={ocupado === 'todo'}
-                className="grid w-40 shrink-0 place-items-center rounded-2xl border-2 border-dashed border-sky-400/50 p-4 text-center text-sm font-semibold text-sky-200 hover:bg-sky-400/10 disabled:opacity-50">
-                <span><Check size={26} className="mx-auto mb-1" />Aceptar los {fila.length}</span>
-              </button>
-            )}
+                );
+              }
+              return (
+                <Tarjeta key={`b-${f.g.clave}`} color="orange" numero={k + 1} lugar={f.g.lugar} cliente={f.g.cliente} desde={f.g.desde}
+                  etiqueta={<><UserRound size={12} /> Lo tomó {f.g.mesonero ?? 'el mesonero'} · toca para ver la cuenta</>} onAbrir={() => router.push(`/admin/cuenta/${f.g.cuenta_id}`)}>
+                  <ul className="space-y-1.5">{f.g.items.map((i) => <li key={i.id}><LineaItem grande i={i} /></li>)}</ul>
+                  <Boton variante="oro" tam="lg" className="mt-3 w-full" cargando={ocupado === `env-${f.g.clave}`}
+                    onClick={() => hacer(`env-${f.g.clave}`, () => adm('/comandas/enviar-cocina', { method: 'POST', body: { ids: f.g.items.map((i) => i.id) } }), `${f.g.lugar}: enviado a cocina`)}>
+                    <Printer size={17} /> Mandar a cocina
+                  </Boton>
+                </Tarjeta>
+              );
+            })}
           </div>
         )}
       </section>
 
-      {/* ============================================================ Zona de comandas */}
+      {/* ============================================================ 2–4. Preparando → Llevar → Cobrar */}
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="mr-2 flex items-center gap-2 font-display text-lg text-gold-light"><ChefHat size={18} /> Zona de comandas</h2>
         <div className="flex rounded-xl border border-gold/20 p-0.5">
           {([['todo', 'Todo'], ['cocina', 'Cocina'], ['barra', 'Barra']] as const).map(([v, t]) => (
             <button key={v} onClick={() => setEstacion(v)} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm ${estacion === v ? 'bg-gold font-semibold text-void' : 'text-smoke hover:text-ivory'}`}>
@@ -244,42 +265,37 @@ export function TableroPedidos() {
           className="h-9 min-w-40 flex-1 rounded-xl border border-gold/20 bg-void/60 px-3 text-sm text-ivory outline-none placeholder:text-smoke/60 sm:max-w-60" />
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <Columna titulo="En cola" icono={<Clock size={17} />} n={enCola.length} color="sky" vacio="Lo aceptado espera aquí a que empiecen a prepararlo.">
-          {enCola.map((g) => (
-            <Comanda key={g.clave} g={g} equipo={llevan} onAsignar={(id) => asignar(g, id)} onAbrir={() => router.push(`/admin/cuenta/${g.cuenta_id}`)}
-              onItem={(i) => estado(g, [i.id], 'listo')}
-              acciones={<div className="grid grid-cols-2 gap-2">
-                <Boton cargando={ocupado === `${g.clave}-preparando`} onClick={() => estado(g, g.items.map((i) => i.id), 'preparando')}><Flame size={15} /> Empezar</Boton>
-                <Boton variante="verde" cargando={ocupado === `${g.clave}-listo`} onClick={() => estado(g, g.items.map((i) => i.id), 'listo', `${g.lugar}: listo`)}><Check size={16} /> Listo</Boton>
-              </div>} />
-          ))}
+      <div className="grid gap-3 lg:grid-cols-3">
+        <Columna id="paso-preparar" titulo="2. Preparando" icono={<Flame size={17} />} n={enPreparacion.length} color="gold" vacio="Lo que mandes a cocina y barra aparece aquí hasta que esté listo.">
+          {enPreparacion.map((g) => {
+            const sinEmpezar = g.items.every((i) => i.estado === 'pendiente');
+            return (
+              <Comanda key={g.clave} g={g} equipo={llevan} onAsignar={(id) => asignar(g, id)} onAbrir={() => router.push(`/admin/cuenta/${g.cuenta_id}`)}
+                onItem={(i) => estado(g, [i.id], 'listo')}
+                acciones={<div className="flex gap-2">
+                  {sinEmpezar && <Boton title="Marcar que ya lo están preparando (el cliente lo ve)" cargando={ocupado === `${g.clave}-preparando`} onClick={() => estado(g, g.items.map((i) => i.id), 'preparando')}><Flame size={15} /> Empezar</Boton>}
+                  <Boton variante="verde" tam="lg" className="flex-1" cargando={ocupado === `${g.clave}-listo`}
+                    onClick={() => estado(g, g.items.filter((i) => i.estado !== 'listo').map((i) => i.id), 'listo', `${g.lugar}: listo para llevar`)}><Check size={18} /> ¡Listo!</Boton>
+                </div>} />
+            );
+          })}
         </Columna>
 
-        <Columna titulo="Preparando" icono={<Flame size={17} />} n={preparando.length} color="gold" vacio="Nada al fuego en este momento.">
-          {preparando.map((g) => (
-            <Comanda key={g.clave} g={g} equipo={llevan} onAsignar={(id) => asignar(g, id)} onAbrir={() => router.push(`/admin/cuenta/${g.cuenta_id}`)}
-              onItem={(i) => estado(g, [i.id], 'listo')}
-              acciones={<Boton variante="verde" className="w-full" cargando={ocupado === `${g.clave}-listo`}
-                onClick={() => estado(g, g.items.filter((i) => i.estado !== 'listo').map((i) => i.id), 'listo', `${g.lugar}: listo para llevar`)}><Check size={17} /> ¡Listo!</Boton>} />
-          ))}
-        </Columna>
-
-        <Columna titulo="Listos para llevar" icono={<Check size={17} />} n={listos.length} color="venom" vacio="Cuando algo esté listo aparece aquí.">
+        <Columna id="paso-llevar" titulo="3. Llevar a la mesa" icono={<Send size={17} />} n={listos.length} color="venom" vacio="Cuando algo esté listo aparece aquí para llevarlo.">
           {listos.map((g) => (
             <Comanda key={g.clave} g={g} equipo={llevan} onAsignar={(id) => asignar(g, id)} onAbrir={() => router.push(`/admin/cuenta/${g.cuenta_id}`)}
-              acciones={<Boton variante="oro" className="w-full" cargando={ocupado === `${g.clave}-entregado`}
-                onClick={() => estado(g, g.items.map((i) => i.id), 'entregado', `${g.lugar}: entregado`)}><Send size={15} /> Entregado</Boton>} />
+              acciones={<Boton variante="oro" tam="lg" className="w-full" cargando={ocupado === `${g.clave}-entregado`}
+                onClick={() => estado(g, g.items.map((i) => i.id), 'entregado', `${g.lugar}: entregado`)}><Check size={17} /> Entregado</Boton>} />
           ))}
         </Columna>
 
-        <Columna titulo="Pidieron la cuenta" icono={<Wallet size={17} />} n={pidieron.length} color="violet" vacio="Cuando una mesa pida la cuenta aparece aquí.">
+        <Columna id="paso-cobrar" titulo="4. Cobrar" icono={<Wallet size={17} />} n={pidieron.length} color="violet" vacio="Cuando una mesa pida la cuenta aparece aquí.">
           {pidieron.map((c) => (
             <Tarjeta key={c.id} color="violet" lugar={lugarDe({ tipo: c.tipo, mesa_numero: c.mesa_numero, mesa_nombre: null, mesa_tipo: c.mesa_tipo })} cliente={c.nombre_cliente}
               etiqueta={c.cobro_nota ?? c.mesonero ?? undefined} desde={c.cobro_solicitado_en} onAbrir={() => router.push(`/admin/cuenta/${c.id}`)}>
               <p className="font-display text-3xl font-light text-gold-light">{dinero(c.total - c.pagado, c.moneda)}</p>
               <p className="text-xs text-smoke">{c.items} {Number(c.items) === 1 ? 'producto' : 'productos'} · {c.personas} {c.personas === 1 ? 'persona' : 'personas'}</p>
-              <Boton variante="oro" className="mt-2 w-full" cargando={ocupado === `cobro-${c.id}`} onClick={() => abrirCobro(c.id)}><Wallet size={16} /> Cobrar</Boton>
+              <Boton variante="oro" tam="lg" className="mt-2 w-full" cargando={ocupado === `cobro-${c.id}`} onClick={() => abrirCobro(c.id)}><Wallet size={16} /> Cobrar</Boton>
             </Tarjeta>
           ))}
         </Columna>
@@ -324,9 +340,9 @@ const COLORES = {
 };
 type Color = keyof typeof COLORES;
 
-function Columna({ titulo, icono, n, color, vacio, children }: { titulo: string; icono: ReactNode; n: number; color: Color; vacio: string; children: ReactNode }) {
+function Columna({ id, titulo, icono, n, color, vacio, children }: { id?: string; titulo: string; icono: ReactNode; n: number; color: Color; vacio: string; children: ReactNode }) {
   return (
-    <section className="flex min-h-40 flex-col rounded-3xl border border-white/5 bg-[#03100b] p-2.5">
+    <section id={id} className="flex min-h-40 scroll-mt-20 flex-col rounded-3xl border border-white/5 bg-[#03100b] p-2.5">
       <h2 className={`mb-2 flex items-center gap-2 px-1.5 pt-1 font-display text-base ${COLORES[color].titulo}`}>
         {icono} {titulo}
         <span className={`ml-auto grid h-7 min-w-7 place-items-center rounded-full px-2 text-sm font-bold text-void ${n ? COLORES[color].burbuja : 'bg-white/10 text-smoke'}`}>{n}</span>
@@ -357,21 +373,21 @@ function Tarjeta({ color, lugar, cliente, etiqueta, desde, onAbrir, numero, chil
   );
 }
 
-function Linea({ cantidad, nombre, presentacion, estacion, extra = [], chip }: { cantidad: number; nombre: string; presentacion: string | null; estacion: string; extra?: string[]; chip?: ReactNode }) {
+function Linea({ cantidad, nombre, presentacion, estacion, extra = [], chip, grande = false }: { cantidad: number; nombre: string; presentacion: string | null; estacion: string; extra?: string[]; chip?: ReactNode; grande?: boolean }) {
   return (
-    <div className="flex items-start gap-1.5 text-sm">
+    <div className={`flex items-start gap-1.5 ${grande ? 'text-base' : 'text-sm'}`}>
       <b className="text-gold-light tabular-nums">{Number(cantidad)}×</b>
       {estacion === 'cocina' ? <ChefHat size={13} className="mt-0.5 shrink-0 text-gold" /> : <Martini size={13} className="mt-0.5 shrink-0 text-venom" />}
       <span className="min-w-0 flex-1 leading-tight">
         {nombre}{presentacion && !/^(unidad|botella|porci[oó]n|única)$/i.test(presentacion) && <span className="text-smoke"> · {presentacion}</span>}
-        {extra.map((x) => <span key={x} className={`block text-xs ${x.startsWith('SIN') ? 'text-red-300' : x.startsWith('“') ? 'text-sky-200' : 'text-venom'}`}>{x}</span>)}
+        {extra.map((x) => <span key={x} className={`block ${grande ? 'text-sm' : 'text-xs'} ${x.startsWith('SIN') ? 'font-semibold text-red-300' : x.startsWith('↕') ? 'font-semibold text-sky-200' : x.startsWith('“') ? 'text-sky-200' : 'text-venom'}`}>{x}</span>)}
       </span>
       {chip}
     </div>
   );
 }
 
-function LineaItem({ i, conEstado = false }: { i: Item; conEstado?: boolean }) {
+function LineaItem({ i, conEstado = false, grande = false }: { i: Item; conEstado?: boolean; grande?: boolean }) {
   const extra = [
     ...i.modificadores.map((m) => textoMod(m)),
     ...(i.notas ? [`“${i.notas}”`] : []),
@@ -381,7 +397,7 @@ function LineaItem({ i, conEstado = false }: { i: Item; conEstado?: boolean }) {
       : i.estado === 'preparando' ? <span className="shrink-0 rounded-full bg-gold/20 px-2 text-[10px] text-gold-light">Preparando</span>
       : <span className="shrink-0 rounded-full bg-white/10 px-2 text-[10px] text-smoke">En cola</span>
     : undefined;
-  return <Linea cantidad={i.cantidad} nombre={i.nombre} presentacion={i.presentacion} estacion={i.estacion} extra={extra} chip={chip} />;
+  return <Linea grande={grande} cantidad={i.cantidad} nombre={i.nombre} presentacion={i.presentacion} estacion={i.estacion} extra={extra} chip={chip} />;
 }
 
 /** Una cifra del estado general */
