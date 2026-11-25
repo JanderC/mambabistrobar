@@ -1,5 +1,6 @@
 'use client';
 
+import { textoMod } from '@/lib/admin/modificadores';
 import { ArrowLeft, Ban, BellRing, Check, ChefHat, ChevronRight, HandCoins, Martini, Minus, MoreHorizontal, Percent, Plus, Printer, Search, Send, Trash2, UserRound, Users, Wallet, X } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -85,7 +86,7 @@ export default function CuentaPage() {
   }, [cat, catId, q]);
 
   /** Un toque agrega una unidad si el producto no obliga a elegir nada (los adicionales se piden con el botón de opciones) */
-  const esRapido = (p: ProductoCat) => p.variantes.length === 1 && !p.variantes[0].removibles.length && !p.variantes[0].seleccion;
+  const esRapido = (p: ProductoCat) => p.variantes.length === 1 && !p.variantes[0].removibles.length && !p.variantes[0].ajustables?.length && !p.variantes[0].seleccion;
 
   const elegir = (producto: ProductoCat, categoria: CategoriaCat) => {
     const v = producto.variantes[0];
@@ -121,7 +122,7 @@ export default function CuentaPage() {
         method: 'POST',
         body: {
           directo: esDirecto,
-          items: borrador.map((b) => ({ variante_id: b.variante.id, cantidad: b.cantidad, asiento: b.asiento, notas: b.notas || null, sin: b.sin, adicionales: b.adicionales, seleccion: b.seleccion })),
+          items: borrador.map((b) => ({ variante_id: b.variante.id, cantidad: b.cantidad, asiento: b.asiento, notas: b.notas || null, sin: b.sin, porciones: b.porciones ?? [], adicionales: b.adicionales, seleccion: b.seleccion })),
         },
       });
       cuenta.setDatos(nueva);
@@ -356,8 +357,8 @@ export default function CuentaPage() {
                   <div className="min-w-0 flex-1">
                     <p className="leading-tight">{i.nombre} {i.presentacion && <span className="text-smoke">· {i.presentacion}</span>}</p>
                     {i.modificadores.map((m, k) => (
-                      <p key={k} className={`text-xs ${m.tipo === 'sin' ? 'text-red-300' : m.tipo === 'adicional' ? 'text-venom' : 'text-smoke'}`}>
-                        {m.tipo === 'sin' ? `SIN ${m.nombre}` : m.tipo === 'adicional' ? `+ ${m.cantidad > 1 ? `${m.cantidad}× ` : ''}${m.nombre}` : `${m.cantidad} × ${m.nombre}`}
+                      <p key={k} className={`text-xs ${m.tipo === 'sin' ? 'text-red-300' : m.tipo === 'adicional' ? 'text-venom' : m.tipo === 'porcion' ? 'text-sky-200' : 'text-smoke'}`}>
+                        {textoMod(m)}
                         {m.precio_extra > 0 && <span className="text-smoke"> (+{dinero(m.precio_extra, moneda)})</span>}
                       </p>
                     ))}
@@ -587,7 +588,7 @@ function Ticket({ cuenta: c }: { cuenta: Cuenta }) {
       {items.map((i) => (
         <div key={i.id}>
           <p style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span>{i.cantidad} x {i.nombre}{i.presentacion ? ` (${i.presentacion})` : ''}</span><span>{dinero(i.subtotal, c.moneda)}</span></p>
-          {i.modificadores.map((m, k) => <p key={k} style={{ paddingLeft: 12, fontSize: 10 }}>{m.tipo === 'sin' ? `sin ${m.nombre}` : m.tipo === 'adicional' ? `+ ${m.cantidad} ${m.nombre}` : `${m.cantidad} ${m.nombre}`}</p>)}
+          {i.modificadores.map((m, k) => <p key={k} style={{ paddingLeft: 12, fontSize: 10 }}>{textoMod(m)}</p>)}
         </div>
       ))}
       <hr />

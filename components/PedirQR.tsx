@@ -1,6 +1,6 @@
 'use client';
 
-import { BellRing, Check, Receipt, Star, ChefHat, Clock, Flame, Loader2, Martini, Minus, Plus, Search, Send, ShoppingBag, Trash2, X, XCircle } from 'lucide-react';
+import { BellRing, Check, MessageCircle, Receipt, Repeat, Star, ChefHat, Clock, Flame, Loader2, Martini, Minus, Plus, Search, Send, ShoppingBag, Trash2, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Configurador } from '@/components/admin/pos/Configurador';
 import { type DatosCuenta, PagarCuentaQR } from '@/components/PagarCuentaQR';
@@ -79,6 +79,9 @@ export function PedirQR({ token }: { token: string }) {
   const [verCarrito, setVerCarrito] = useState(false);
   const [nombre, setNombre] = useState('');
   const [nota, setNota] = useState('');
+  /** WhatsApp para avisarle cómo va su pedido (se recuerda en este teléfono) */
+  const [whatsapp, setWhatsapp] = useState('');
+  const [avisarWa, setAvisarWa] = useState(true);
   const [enviando, setEnviando] = useState(false);
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
   const [misPedidos, setMisPedidos] = useState<MiPedido[]>([]);
@@ -91,7 +94,10 @@ export function PedirQR({ token }: { token: string }) {
 
   useEffect(() => {
     api<Carta>(token).then(setCarta).catch((e: Error) => setError(e.message));
-    try { setNombre(localStorage.getItem('mamba_qr_nombre') ?? ''); } catch { /* sin almacenamiento */ }
+    try {
+      setNombre(localStorage.getItem('mamba_qr_nombre') ?? '');
+      setWhatsapp(localStorage.getItem('mamba_qr_whatsapp') ?? '');
+    } catch { /* sin almacenamiento */ }
   }, [token]);
 
   // Estado de lo que este teléfono ya pidió: se consulta seguido mientras haya algo por confirmar
@@ -123,9 +129,9 @@ export function PedirQR({ token }: { token: string }) {
       .filter((g) => g.productos.length);
   }, [carta, catId, q]);
 
-  const esRapido = (p: ProductoCat) => p.variantes.length === 1 && !p.variantes[0].removibles.length && !p.variantes[0].seleccion;
+  const esRapido = (p: ProductoCat) => p.variantes.length === 1 && !p.variantes[0].removibles.length && !p.variantes[0].ajustables?.length && !p.variantes[0].seleccion;
   /** Sin nada que elegir en ninguna presentación: se agrega de un toque */
-  const simple = (p: ProductoCat, _c: CategoriaCat) => p.variantes.every((v) => !v.removibles.length && !v.seleccion);
+  const simple = (p: ProductoCat, _c: CategoriaCat) => p.variantes.every((v) => !v.removibles.length && !v.ajustables?.length && !v.seleccion);
 
   // Lo más pedido (últimos 30 días); si aún no hay ventas, los destacados
   const populares = useMemo(() => {
@@ -174,6 +180,30 @@ export function PedirQR({ token }: { token: string }) {
   const total = carrito.reduce((s, b) => s + b.unitario * b.cantidad, 0);
 
   const [confirmar, setConfirmar] = useState(false);
+  const [avisoWa, setAvisoWa] = useState<string | null>(null);
+
+  /** «Pedir lo mismo otra vez»: vuelve a poner en el pedido lo de esa ronda (con los precios y opciones de hoy) */
+  const repetir = (pedidoId: number) => {
+    if (!carta) return;
+    let guardadas: { v: number; c: number; n: string; s: number[]; po: { id: number; cantidad: number }[]; a: Borrador['adicionales']; se: Borrador['seleccion']; u: number; d: string[] }[] = [];
+    try { guardadas = JSON.parse(localStorage.getItem(`${clave}_rondas`) ?? '{}')[pedidoId] ?? []; } catch { /* nada guardado */ }
+    const todas = carta.categorias.flatMap((c) => c.productos.flatMap((producto) => producto.variantes.map((variante) => ({ producto, variante }))));
+    const lineas: Borrador[] = [];
+    for (const g of guardadas) {
+      const x = todas.find((t) => t.variante.id === g.v);
+      if (!x || agotado(x.producto) || x.variante.disponibles === 0) continue;
+      const simpleLinea = !g.s.length && !g.po.length && !g.a.length && !g.se.length;
+      lineas.push({ clave: `${g.v}-${Date.now()}-${lineas.length}`, producto: x.producto, variante: x.variante, cantidad: g.c, asiento: null, notas: g.n ?? '',
+        sin: g.s, porciones: g.po, adicionales: g.a, seleccion: g.se, unitario: simpleLinea ? x.variante.precios[moneda] : g.u, detalle: g.d });
+    }
+    if (!lineas.length) return setAgregado('Esos productos ya no están disponibles');
+    setCarrito((c) => [...c, ...lineas]);
+    setRecienEnviado(null);
+    setVerCarrito(true);
+  };
+  const puedeRepetir = (id: number) => {
+    try { return !!JSON.parse(localStorage.getItem(`${clave}_rondas`) ?? '{}')[id]?.length; } catch { return false; }
+  };
   // Mesa ocupada por otra cuenta y este teléfono aún no tiene la suya: ¿se suma o es cuenta aparte?
   const [grupo, setGrupo] = useState<{ unirse: number } | 'nueva' | null>(null);
   const tieneCuenta = misPedidos.some((p) => p.estado === 'aceptado');
@@ -190,14 +220,21 @@ export function PedirQR({ token }: { token: string }) {
       const p = await api<MiPedido>(`${token}/pedidos`, {
         nombre_cliente: nombre.trim() || null,
         nota: nota.trim() || null,
-        items: carrito.map((b) => ({ variante_id: b.variante.id, cantidad: b.cantidad, notas: b.notas || null, sin: b.sin, adicionales: b.adicionales, seleccion: b.seleccion })),
+        items: carrito.map((b) => ({ variante_id: b.variante.id, cantidad: b.cantidad, notas: b.notas || null, sin: b.sin, porciones: b.porciones ?? [], adicionales: b.adicionales, seleccion: b.seleccion })),
         previos: leerIds(),
         unirse_a: grupo && grupo !== 'nueva' ? grupo.unirse : null,
         cuenta_nueva: grupo === 'nueva',
+        whatsapp: avisarWa && whatsapp.trim() ? whatsapp.trim() : null,
       });
       try {
         localStorage.setItem(clave, JSON.stringify([p.id, ...leerIds()].slice(0, 20)));
         if (nombre.trim()) localStorage.setItem('mamba_qr_nombre', nombre.trim());
+        if (avisarWa && whatsapp.trim()) localStorage.setItem('mamba_qr_whatsapp', whatsapp.trim());
+        // Lo pedido, para «Pedir lo mismo otra vez» con un toque
+        const rondas = JSON.parse(localStorage.getItem(`${clave}_rondas`) ?? '{}');
+        rondas[p.id] = carrito.map((b) => ({ v: b.variante.id, c: b.cantidad, n: b.notas, s: b.sin, po: b.porciones ?? [], a: b.adicionales, se: b.seleccion, u: b.unitario, d: b.detalle }));
+        const ids = Object.keys(rondas).map(Number).sort((a, b) => b - a).slice(0, 10);
+        localStorage.setItem(`${clave}_rondas`, JSON.stringify(Object.fromEntries(ids.map((i) => [i, rondas[i]]))));
       } catch { /* sin almacenamiento: igual se ve el estado mientras la página siga abierta */ }
       setMisPedidos((m) => [p, ...m]);
       setCarrito([]);
@@ -206,6 +243,7 @@ export function PedirQR({ token }: { token: string }) {
       setConfirmar(false);
       setGrupo(null);
       setRecienEnviado(p.id);
+      setAvisoWa(avisarWa && whatsapp.trim() ? whatsapp.trim() : null);
     } catch (e) {
       setErrorEnvio((e as Error).message);
     } finally {
@@ -295,7 +333,7 @@ export function PedirQR({ token }: { token: string }) {
         {/* ------------------------------------------------------------ Mis pedidos */}
         {misPedidos.length > 0 && (
           <section className="mt-4 space-y-2">
-            {misPedidos.slice(0, 3).map((p) => <EstadoPedido key={p.id} p={p} />)}
+            {misPedidos.slice(0, 3).map((p) => <EstadoPedido key={p.id} p={p} onRepetir={puedePedir && p.estado === 'aceptado' && puedeRepetir(p.id) ? () => repetir(p.id) : undefined} />)}
           </section>
         )}
 
@@ -351,7 +389,7 @@ export function PedirQR({ token }: { token: string }) {
                 const sinStock = agotado(p);
                 const n = enCarrito(p);
                 const rapido = esRapido(p);
-                const conOpciones = categoria.adicionales.length > 0 || p.variantes.some((v) => v.removibles.length);
+                const conOpciones = categoria.adicionales.length > 0 || p.variantes.some((v) => v.removibles.length || v.ajustables?.length);
                 // Varias presentaciones sin opciones (Botella · Media · Trago): un botón por presentación, sin abrir nada
                 const enLinea = p.variantes.length > 1 && simple(p, categoria);
                 return (
@@ -519,6 +557,19 @@ export function PedirQR({ token }: { token: string }) {
                 <Input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder={grupo === 'nueva' ? 'Tu nombre' : 'Tu nombre (opcional)'} maxLength={60}
                   className={`!h-12 ${falta === 'nombre' ? '!border-sky-400' : ''}`} />
               </div>
+              <div className={`rounded-2xl border p-3 ${avisarWa ? 'border-venom/40 bg-emerald/20' : 'border-gold/15'}`}>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={avisarWa} onChange={(e) => setAvisarWa(e.target.checked)} className="h-5 w-5 accent-[#3ddc84]" />
+                  <MessageCircle size={16} className="text-venom" />
+                  <span><b>Avísame por WhatsApp</b> cuando esté listo</span>
+                </label>
+                {avisarWa && (
+                  <>
+                    <Input type="tel" inputMode="tel" autoComplete="tel" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="Tu número, ej. 300 123 4567" maxLength={20} className="mt-2 !h-12" />
+                    <p className="mt-1 text-[11px] text-smoke">Te escribimos «confirmado», «preparando» y «¡listo!». No tienes que quedarte en esta página. Solo usamos tu número para avisarte de tu pedido.</p>
+                  </>
+                )}
+              </div>
               <div>
                 <p className="mb-1.5 text-xs tracking-wider text-gold uppercase">Algo más que debamos saber</p>
                 <Input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Bien frías, con limón, traer 4 vasos…" maxLength={200} className="!h-12" />
@@ -542,6 +593,12 @@ export function PedirQR({ token }: { token: string }) {
               </>
             )}
             {seguimiento.estado === 'aceptado' && <Seguimiento p={seguimiento} grande />}
+            {avisoWa && seguimiento.estado !== 'rechazado' && (
+              <p className="mt-4 flex items-start gap-2 rounded-2xl border border-venom/30 bg-emerald/20 px-3 py-2.5 text-left text-sm text-venom">
+                <MessageCircle size={17} className="mt-0.5 shrink-0" />
+                <span>Te avisamos por WhatsApp al <b>{avisoWa}</b> cuando esté listo. Puedes cerrar esta página tranquilo.</span>
+              </p>
+            )}
             {seguimiento.estado === 'rechazado' && (
               <>
                 <span className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-red-500/15"><XCircle size={44} className="text-red-300" /></span>
@@ -606,7 +663,7 @@ function Seguimiento({ p, grande = false }: { p: MiPedido; grande?: boolean }) {
   );
 }
 
-function EstadoPedido({ p }: { p: MiPedido }) {
+function EstadoPedido({ p, onRepetir }: { p: MiPedido; onRepetir?: () => void }) {
   const est = {
     pendiente: { icono: <Clock size={16} />, texto: 'Esperando confirmación de la barra', clase: 'border-gold/40 bg-gold/10 text-gold-light' },
     aceptado: { icono: <Check size={16} />, texto: 'Confirmado · en preparación', clase: 'border-venom/40 bg-emerald/30 text-venom' },
@@ -617,7 +674,14 @@ function EstadoPedido({ p }: { p: MiPedido }) {
     return (
       <div className={`rounded-2xl border px-3 py-3 ${etapa(p) >= 3 ? 'border-venom/40 bg-emerald/20' : 'border-gold/30 bg-gold/5'}`}>
         <Seguimiento p={p} />
-        <p className="mt-2 text-[11px] text-smoke">Pedido de las {hora(p.creado_en)}</p>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <p className="text-[11px] text-smoke">Pedido de las {hora(p.creado_en)}</p>
+          {onRepetir && (
+            <button onClick={onRepetir} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-gold/40 px-3 text-xs font-semibold text-gold-light active:bg-gold/15">
+              <Repeat size={14} /> Pedir lo mismo otra vez
+            </button>
+          )}
+        </div>
       </div>
     );
   return (

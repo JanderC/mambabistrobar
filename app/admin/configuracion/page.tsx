@@ -58,8 +58,8 @@ export default function ConfiguracionPage() {
 
       {tab === 'impresora' && (
         <Tarjeta className="max-w-3xl p-5">
-          <h2 className="mb-1 font-display text-xl text-gold-light">Impresora térmica</h2>
-          <p className="mb-4 text-sm text-smoke">Vincula la JALPOS (u otra ESC/POS de 80 o 58 mm) por Bluetooth o USB a este computador para imprimir comandas y tickets.</p>
+          <h2 className="mb-1 font-display text-xl text-gold-light">Impresoras térmicas</h2>
+          <p className="mb-4 text-sm text-smoke">Vincula una o varias JALPOS (u otras ESC/POS de 80 o 58 mm) a este computador: por ejemplo una en la barra para los licores y los tickets, y otra para la cocina. Cada comanda sale por la impresora de su estación.</p>
           <PanelImpresora />
         </Tarjeta>
       )}
@@ -90,6 +90,7 @@ export default function ConfiguracionPage() {
             <Interruptor activo={a.permitir_venta_sin_stock} onCambio={(v) => setA({ ...a, permitir_venta_sin_stock: v })} etiqueta="Permitir vender aunque el inventario quede en negativo" />
             <br />
             <Interruptor activo={a.pedidos_qr_activo ?? true} onCambio={(v) => setA({ ...a, pedidos_qr_activo: v })} etiqueta="Los clientes pueden pedir desde el QR de la mesa (si se apaga, el QR solo muestra la carta)" />
+            <Interruptor activo={a.qr_avisos_whatsapp ?? true} onCambio={(v) => setA({ ...a, qr_avisos_whatsapp: v })} etiqueta="Avisar por WhatsApp al cliente del QR cómo va su pedido (confirmado, preparando, ¡listo!) si deja su número. Necesita el WhatsApp vinculado." />
             <Interruptor activo={a.cocina_pasa_por_barra ?? true} onCambio={(v) => setA({ ...a, cocina_pasa_por_barra: v })} etiqueta="Lo de cocina que piden los mesoneros pasa primero por la barra (la barra lo envía y ahí se imprime la comanda)" />
           </div>
           <Campo etiqueta="Texto al pie del ticket"><Input value={a.ticket_pie ?? ''} onChange={(e) => setA({ ...a, ticket_pie: e.target.value })} /></Campo>

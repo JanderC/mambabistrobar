@@ -7,6 +7,8 @@ export type VarianteCat = {
   /** Unidades vendibles según el inventario (null = sin receta, no se controla) */
   disponibles: number | null;
   removibles: { id: number; etiqueta: string }[];
+  /** Ingredientes a gusto: «Tomate: 2 rodajas» normal, se puede pedir de 0 (si se puede quitar) hasta `maximo` */
+  ajustables?: { id: number; etiqueta: string; porciones: number; maximo: number; nombre: string; removible: boolean }[];
   seleccion: { cantidad: number; opciones: { insumo_id: number; nombre: string; stock: number; recargo: PorMoneda }[] } | null;
 };
 export type ProductoCat = {
@@ -31,6 +33,8 @@ export type Borrador = {
   sin: number[];
   adicionales: { id: number; cantidad: number }[];
   seleccion: { insumo_id: number; cantidad: number }[];
+  /** Porciones a gusto (solo las que cambian): { id de la línea de receta, porciones } */
+  porciones?: { id: number; cantidad: number }[];
   /** Precio unitario estimado en la moneda de la cuenta (el servidor confirma) */
   unitario: number;
   /** Texto de los modificadores para mostrar en el ticket */
@@ -40,7 +44,7 @@ export type Borrador = {
 export type ItemCuenta = {
   id: number; nombre: string; presentacion: string | null; cantidad: number; precio_base: number; extras: number; subtotal: number; asiento: number | null;
   notas: string | null; estado: 'pendiente' | 'preparando' | 'listo' | 'entregado' | 'anulado'; estacion: string; ronda: number; creado_en: string; usuario: string | null;
-  anulado_motivo: string | null; /** Lo de cocina que espera que la barra lo envíe */ en_barra_desde?: string | null; /** Unidades ya pagadas (cobro por producto) */ pagado_cantidad?: number; modificadores: { tipo: 'sin' | 'adicional' | 'seleccion'; nombre: string; cantidad: number; precio_extra: number }[];
+  anulado_motivo: string | null; /** Lo de cocina que espera que la barra lo envíe */ en_barra_desde?: string | null; /** Unidades ya pagadas (cobro por producto) */ pagado_cantidad?: number; modificadores: { tipo: 'sin' | 'adicional' | 'seleccion' | 'porcion'; nombre: string; cantidad: number; precio_extra: number }[];
 };
 
 export type PagoCuenta = {

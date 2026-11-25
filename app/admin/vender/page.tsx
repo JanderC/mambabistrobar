@@ -188,7 +188,7 @@ function Vender() {
   /** Crea la cuenta de barra con lo del ticket. Lo de barra entra directo; lo de cocina sale con comanda. */
   const crearCuenta = async (en?: CuentaAbierta | null) => {
     const c = en ? { id: en.id } as Cuenta : await adm<Cuenta>('/cuentas', { method: 'POST', body: { tipo: 'barra', personas: 1, nombre_cliente: nombre.trim() || null, moneda } });
-    const cuerpo = (l: Borrador) => ({ variante_id: l.variante.id, cantidad: l.cantidad, asiento: null, notas: l.notas || null, sin: l.sin, adicionales: l.adicionales, seleccion: l.seleccion });
+    const cuerpo = (l: Borrador) => ({ variante_id: l.variante.id, cantidad: l.cantidad, asiento: null, notas: l.notas || null, sin: l.sin, porciones: l.porciones ?? [], adicionales: l.adicionales, seleccion: l.seleccion });
     const estacion = new Map((catalogo.datos?.categorias ?? []).flatMap((x) => x.productos.map((p) => [p.id, x.estacion] as const)));
     const cocina = ticket.filter((l) => estacion.get(l.producto.id) === 'cocina');
     const barra = ticket.filter((l) => estacion.get(l.producto.id) !== 'cocina');
@@ -407,7 +407,7 @@ function Vender() {
                     <p className="truncate text-sm font-medium">{l.producto.nombre}{l.producto.variantes.length > 1 && <span className="text-gold/80"> · {l.variante.presentacion}</span>}</p>
                     {(l.detalle.length > 0 || l.notas) && <p className="truncate text-[11px] text-gold/90">{[...l.detalle, l.notas].filter(Boolean).join(' · ')}</p>}
                     <button onClick={() => setEditando(l)} className="flex items-center gap-1 text-[11px] text-smoke hover:text-gold-light">
-                      <PenLine size={11} /> {l.variante.removibles.length ? 'Quitar ingredientes / nota' : 'Agregar nota'}
+                      <PenLine size={11} /> {l.variante.removibles.length || l.variante.ajustables?.length ? 'Ingredientes a gusto / nota' : 'Agregar nota'}
                     </button>
                     <p className="text-xs text-smoke">{dinero(l.unitario * l.cantidad, moneda)}</p>
                   </div>

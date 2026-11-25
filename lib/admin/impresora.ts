@@ -11,27 +11,51 @@
  */
 
 export type Estacion = 'cocina' | 'barra';
+
+/** Una impresora conectada a ESTE computador (puede haber varias: una para la barra y otra para la cocina) */
+export type Impresora = {
+  id: string;
+  nombre: string;
+  /** Posición del puerto entre los autorizados en este navegador (0 = el primero que se vinculó) */
+  puerto: number;
+  /** Qué comandas saca: lo de cocina, lo de barra (licores) o ambas */
+  estaciones: Estacion[];
+  /** Saca también los tickets del cliente y los cierres de caja */
+  tickets: boolean;
+  baudios: number;
+  columnas: number;
+};
+
 export type ConfigImpresora = {
-  auto: boolean; estaciones: Estacion[]; baudios: number; columnas: number;
+  /** Imprimir solas las comandas nuevas en este computador */
+  auto: boolean;
   /** Imprimir el ticket del cliente apenas se cobra (en esta computadora) */
   ticketAlCobrar: boolean;
+  impresoras: Impresora[];
 };
 
 export type ItemTicket = {
   id: number; cuenta_id: number; cuenta: string; tipo: string; nombre_cliente: string | null; puesto: number | null;
   mesa_numero: number | null; mesa_tipo: string | null; zona: string | null; mesonero: string | null;
   nombre: string; presentacion: string | null; cantidad: number; asiento: number | null; notas: string | null;
-  estacion: string; ronda: number; creado_en: string; modificadores: { tipo: 'sin' | 'adicional' | 'seleccion'; nombre: string; cantidad: number }[];
+  estacion: string; ronda: number; creado_en: string; modificadores: { tipo: 'sin' | 'adicional' | 'seleccion' | 'porcion'; nombre: string; cantidad: number }[];
 };
 
 const CLAVE = 'mamba_impresora';
 // Valores de la JALPOS / JAL-880L (Bluetooth, 80 mm), la misma de Maracumango
-const POR_DEFECTO: ConfigImpresora = { auto: false, estaciones: ['cocina'], baudios: 9600, columnas: 42, ticketAlCobrar: false };
+export const nuevaImpresora = (n: number, p: Partial<Impresora> = {}): Impresora => ({
+  id: `imp-${Date.now().toString(36)}-${n}`, nombre: `Impresora ${n}`, puerto: n - 1, estaciones: ['cocina', 'barra'], tickets: n === 1, baudios: 9600, columnas: 42, ...p,
+});
+const POR_DEFECTO: ConfigImpresora = { auto: false, ticketAlCobrar: false, impresoras: [] };
 export const EVENTO_CONFIG = 'mamba-impresora';
 
 export function leerConfig(): ConfigImpresora {
   try {
-    return { ...POR_DEFECTO, ...JSON.parse(localStorage.getItem(CLAVE) ?? '{}') };
+    const g = JSON.parse(localStorage.getItem(CLAVE) ?? '{}');
+    // Configuración vieja (una sola impresora): se convierte en la impresora 1
+    if (!Array.isArray(g.impresoras) && (g.estaciones || g.baudios))
+      g.impresoras = [nuevaImpresora(1, { estaciones: g.estaciones ?? ['cocina'], baudios: g.baudios ?? 9600, columnas: g.columnas ?? 42, tickets: true })];
+    return { ...POR_DEFECTO, auto: !!g.auto, ticketAlCobrar: !!g.ticketAlCobrar, impresoras: g.impresoras ?? [] };
   } catch {
     return POR_DEFECTO;
   }
@@ -43,57 +67,81 @@ export function guardarConfig(c: ConfigImpresora) {
   window.dispatchEvent(new Event(EVENTO_CONFIG));
 }
 
-// ---------------------------------------------------------------------- Puerto serie
+/** La impresora que saca las comandas de esa estación (la primera que la tenga) */
+export const impresoraPara = (estacion: string, c = leerConfig()) => c.impresoras.find((i) => i.estaciones.includes(estacion as Estacion)) ?? null;
+/** La que saca tickets del cliente y cierres; si ninguna está marcada, la primera */
+export const impresoraTickets = (c = leerConfig()) => c.impresoras.find((i) => i.tickets) ?? c.impresoras[0] ?? null;
+const columnasDefecto = () => impresoraTickets()?.columnas ?? 42;
+
+// ---------------------------------------------------------------------- Puertos serie
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const serial = (): any => (typeof navigator !== 'undefined' ? (navigator as any).serial : undefined);
 export const soportaImpresora = () => !!serial();
 
-let puerto: any = null;
-let abiertoA = 0;
+/** Velocidad con la que quedó abierto cada puerto */
+const abiertos = new WeakMap<any, number>();
 
-/** Abre el selector del navegador (necesita un toque del usuario). El permiso queda recordado. */
-export async function conectarImpresora(): Promise<boolean> {
-  if (!serial()) return false;
+/** Los puertos que este navegador ya tiene autorizados, en orden de vinculación */
+export async function puertosAutorizados(): Promise<any[]> {
+  if (!serial()) return [];
   try {
-    const nuevo = await serial().requestPort();
-    if (puerto && puerto !== nuevo) await puerto.close?.().catch(() => {});
-    puerto = nuevo;
-    return true;
+    return await serial().getPorts();
   } catch {
-    return false; // cerró el selector sin elegir
+    return [];
   }
 }
 
-/** Puerto ya autorizado antes, sin preguntar (para imprimir solo) */
-export async function puertoAutorizado(): Promise<any> {
-  if (!serial()) return null;
-  if (puerto) return puerto;
-  const lista = await serial().getPorts();
-  puerto = lista[0] ?? null;
-  return puerto;
+/** Descripción corta de un puerto para elegirlo (Bluetooth / USB) */
+export function describirPuerto(p: any, k: number): string {
+  const info = p?.getInfo?.() ?? {};
+  if (info.bluetoothServiceClassId) return `Puerto ${k + 1} · Bluetooth`;
+  if (info.usbVendorId) return `Puerto ${k + 1} · USB`;
+  return `Puerto ${k + 1}`;
 }
 
-/** Quita el permiso del puerto en este navegador (para vincular otra impresora desde cero) */
-export async function olvidarImpresora() {
-  const p = await puertoAutorizado();
+/** Abre el selector del navegador (necesita un toque del usuario). Devuelve la posición del puerto elegido. */
+export async function vincularPuerto(): Promise<number | null> {
+  if (!serial()) return null;
+  try {
+    const nuevo = await serial().requestPort();
+    const lista = await puertosAutorizados();
+    const k = lista.indexOf(nuevo);
+    return k >= 0 ? k : Math.max(0, lista.length - 1);
+  } catch {
+    return null; // cerró el selector sin elegir
+  }
+}
+
+/** ¿Esta impresora tiene su puerto autorizado en este navegador? */
+export async function puertoDe(imp: Pick<Impresora, 'puerto'> | null): Promise<any> {
+  if (!imp) return null;
+  return (await puertosAutorizados())[imp.puerto] ?? null;
+}
+
+/** Compatibilidad: hay al menos una impresora lista en este computador */
+export async function puertoAutorizado(): Promise<any> {
+  return puertoDe(impresoraTickets());
+}
+
+/** Quita el permiso de un puerto en este navegador; las demás impresoras se reacomodan */
+export async function olvidarPuerto(indice: number) {
+  const p = (await puertosAutorizados())[indice];
   try {
     await p?.close?.();
   } catch {}
   try {
     await p?.forget?.();
   } catch {}
-  puerto = null;
-  abiertoA = 0;
+  const c = leerConfig();
+  guardarConfig({ ...c, impresoras: c.impresoras.map((i) => (i.puerto > indice ? { ...i, puerto: i.puerto - 1 } : i)) });
 }
 
-async function escribir(bytes: Uint8Array, baudios: number) {
-  const p = await puertoAutorizado();
-  if (!p) throw new Error('Primero conecta la impresora');
+async function escribir(p: any, bytes: Uint8Array, baudios: number) {
   // Si cambiaron la velocidad en la configuración, se reabre el puerto con la nueva
-  if (p.writable && abiertoA !== baudios) await p.close().catch(() => {});
+  if (p.writable && abiertos.get(p) !== baudios) await p.close().catch(() => {});
   if (!p.writable) {
     await p.open({ baudRate: baudios });
-    abiertoA = baudios;
+    abiertos.set(p, baudios);
   }
   const w = p.writable.getWriter();
   try {
@@ -103,21 +151,22 @@ async function escribir(bytes: Uint8Array, baudios: number) {
   }
 }
 
-/** Envía el ticket; si la conexión Bluetooth se cayó, cierra, reabre y reintenta una vez */
-export async function enviarAImpresora(bytes: Uint8Array): Promise<boolean> {
-  const { baudios } = leerConfig();
+/** Envía a una impresora (por defecto, la de tickets); si la conexión Bluetooth se cayó, cierra, reabre y reintenta una vez */
+export async function enviarAImpresora(bytes: Uint8Array, imp: Impresora | null = impresoraTickets()): Promise<boolean> {
+  const p = await puertoDe(imp);
+  if (!p || !imp) return false;
   try {
-    await escribir(bytes, baudios);
+    await escribir(p, bytes, imp.baudios);
     return true;
   } catch {
     try {
-      await puerto?.close?.();
+      await p.close?.();
     } catch {}
     try {
-      await escribir(bytes, baudios);
+      await escribir(p, bytes, imp.baudios);
       return true;
     } catch (e) {
-      console.error('[impresora]', e);
+      console.error('[impresora]', imp.nombre, e);
       return false;
     }
   }
@@ -164,8 +213,7 @@ class Ticket {
 }
 
 /** Una comanda = lo que salió junto (misma cuenta, ronda y estación) */
-export function ticketComanda(items: ItemTicket[], { reimpresion = false } = {}): Uint8Array {
-  const { columnas } = leerConfig();
+export function ticketComanda(items: ItemTicket[], { reimpresion = false, columnas = columnasDefecto() } = {}): Uint8Array {
   const p = items[0];
   const t = new Ticket(columnas);
   const hora = new Date(p.creado_en).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
@@ -184,7 +232,7 @@ export function ticketComanda(items: ItemTicket[], { reimpresion = false } = {})
     t.modo(0x08);
     if (i.asiento) t.ln(`    Puesto ${i.asiento}`);
     for (const m of i.modificadores) {
-      const linea = m.tipo === 'sin' ? `    SIN ${m.nombre.toUpperCase()}` : m.tipo === 'adicional' ? `    + ${m.cantidad > 1 ? `${m.cantidad} x ` : ''}${m.nombre}` : `    ${m.cantidad} x ${m.nombre}`;
+      const linea = m.tipo === 'sin' ? `    SIN ${m.nombre.toUpperCase()}` : m.tipo === 'porcion' ? `    >> ${m.nombre.toUpperCase()}` : m.tipo === 'adicional' ? `    + ${m.cantidad > 1 ? `${m.cantidad} x ` : ''}${m.nombre}` : `    ${m.cantidad} x ${m.nombre}`;
       partir(linea, columnas, '      ').forEach((l) => t.ln(l));
     }
     if (i.notas) partir(`    >> ${i.notas}`, columnas, '       ').forEach((l) => t.ln(l));
@@ -195,12 +243,16 @@ export function ticketComanda(items: ItemTicket[], { reimpresion = false } = {})
   return t.bytes();
 }
 
-export function ticketPrueba(): Uint8Array {
-  const { columnas } = leerConfig();
+export function ticketPrueba(imp?: Impresora | null): Uint8Array {
+  const columnas = imp?.columnas ?? columnasDefecto();
   const t = new Ticket(columnas);
   t.centro().modo(0x30).ln('MAMBA').modo(0).ln('Bistro Bar').raya();
-  t.modo(0x18).ln('Impresora lista').modo(0).ln(new Date().toLocaleString('es-CO'));
-  t.raya().ln('Aqui saldran las comandas.');
+  t.modo(0x18).ln(imp ? plano(imp.nombre).toUpperCase() : 'Impresora lista').modo(0).ln(new Date().toLocaleString('es-CO'));
+  t.raya();
+  if (imp) {
+    t.ln(imp.estaciones.length ? `Comandas de: ${imp.estaciones.join(' y ').toUpperCase()}` : 'No saca comandas');
+    if (imp.tickets) t.ln('Tickets del cliente y cierres');
+  } else t.ln('Aqui saldran las comandas.');
   return t.bytes();
 }
 
@@ -221,8 +273,7 @@ export type DatosTicketVenta = {
 };
 
 /** Ticket para el cliente: lo que consumió, total, cómo pagó y el vuelto */
-export function ticketVenta(d: DatosTicketVenta): Uint8Array {
-  const { columnas } = leerConfig();
+export function ticketVenta(d: DatosTicketVenta, columnas = columnasDefecto()): Uint8Array {
   const t = new Ticket(columnas);
   t.centro().modo(0x30).ln('MAMBA').modo(0x08).ln('BISTRO BAR 2.0').modo(0);
   t.ln(fechaTicket());
@@ -259,8 +310,7 @@ export type DatosTicketCierre = {
 };
 
 /** Resumen del turno de caja (corte parcial o cierre) */
-export function ticketCierre(d: DatosTicketCierre): Uint8Array {
-  const { columnas } = leerConfig();
+export function ticketCierre(d: DatosTicketCierre, columnas = columnasDefecto()): Uint8Array {
   const t = new Ticket(columnas);
   t.centro().modo(0x30).ln('MAMBA').modo(0x08).ln(d.cerrada ? `CIERRE DE ${d.caja.toUpperCase()}` : `CORTE PARCIAL ${d.caja.toUpperCase()}`).modo(0);
   t.raya().izq();

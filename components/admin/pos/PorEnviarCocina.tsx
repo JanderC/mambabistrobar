@@ -1,5 +1,6 @@
 'use client';
 
+import { textoMod } from '@/lib/admin/modificadores';
 import { ChefHat, Clock, Printer, Send } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
@@ -89,7 +90,7 @@ export function PorEnviarCocina() {
                   <b className="text-orange-200">{Number(i.cantidad)}×</b> {i.nombre}{i.presentacion && !/^(unidad|porci[oó]n)$/i.test(i.presentacion) && <span className="text-smoke"> · {i.presentacion}</span>}
                   {i.modificadores.length > 0 && (
                     <span className="block pl-5 text-xs text-gold-light">
-                      {i.modificadores.map((m) => (m.tipo === 'sin' ? `SIN ${m.nombre}` : m.tipo === 'adicional' ? `+ ${m.cantidad > 1 ? `${m.cantidad}× ` : ''}${m.nombre}` : `${m.cantidad}× ${m.nombre}`)).join(' · ')}
+                      {i.modificadores.map((m) => textoMod(m)).join(' · ')}
                     </span>
                   )}
                   {i.notas && <span className="block pl-5 text-xs text-sky-200">“{i.notas}”</span>}

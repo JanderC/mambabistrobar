@@ -1,5 +1,6 @@
 'use client';
 
+import { claseMod, textoMod } from '@/lib/admin/modificadores';
 import { Check, ChefHat, Clock, Flame, Martini, Maximize2, Printer, User, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BotonImpresora, reimprimirComanda } from '@/components/admin/ImpresoraComandas';
@@ -14,7 +15,7 @@ type Item = {
   id: number; cuenta_id: number; cuenta: string; tipo: string; nombre_cliente: string | null; puesto: number | null; mesa_numero: number | null; mesa_nombre: string | null;
   mesa_tipo: string | null; zona: string | null; mesonero: string | null;
   nombre: string; presentacion: string | null; cantidad: number; asiento: number | null; notas: string | null; estado: 'pendiente' | 'preparando' | 'listo';
-  estacion: 'barra' | 'cocina'; ronda: number; creado_en: string; modificadores: { tipo: 'sin' | 'adicional' | 'seleccion'; nombre: string; cantidad: number }[];
+  estacion: 'barra' | 'cocina'; ronda: number; creado_en: string; modificadores: { tipo: 'sin' | 'adicional' | 'seleccion' | 'porcion'; nombre: string; cantidad: number }[];
 };
 
 const lugar = (p: Item) => (p.mesa_tipo === 'barra' || (p.tipo === 'barra' && !p.mesa_numero) ? `Barra${p.puesto ? ` · ${p.puesto}` : ''}` : p.tipo === 'llevar' ? 'Para llevar' : `Mesa ${p.mesa_numero}`);
@@ -116,8 +117,8 @@ export default function ComandasPage() {
                         {i.asiento && <p className="text-xs text-smoke">Puesto {i.asiento}</p>}
                         <ul className="mt-1 space-y-0.5">
                           {i.modificadores.map((m, k) => (
-                            <li key={k} className={m.tipo === 'sin' ? 'font-bold text-red-300 uppercase' : m.tipo === 'adicional' ? 'font-medium text-venom' : 'text-ivory/90'}>
-                              {m.tipo === 'sin' ? `SIN ${m.nombre}` : m.tipo === 'adicional' ? `+ ${m.cantidad > 1 ? `${m.cantidad}× ` : ''}${m.nombre}` : `${m.cantidad} × ${m.nombre}`}
+                            <li key={k} className={claseMod(m)}>
+                              {textoMod(m)}
                             </li>
                           ))}
                         </ul>

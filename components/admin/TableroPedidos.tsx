@@ -1,5 +1,6 @@
 'use client';
 
+import { textoMod } from '@/lib/admin/modificadores';
 import { BellRing, Check, ChefHat, Clock, Flame, Martini, Printer, QrCode, Send, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -372,7 +373,7 @@ function Linea({ cantidad, nombre, presentacion, estacion, extra = [], chip }: {
 
 function LineaItem({ i, conEstado = false }: { i: Item; conEstado?: boolean }) {
   const extra = [
-    ...i.modificadores.map((m) => (m.tipo === 'sin' ? `SIN ${m.nombre}` : m.tipo === 'adicional' ? `+ ${m.cantidad > 1 ? `${m.cantidad}× ` : ''}${m.nombre}` : `${m.cantidad}× ${m.nombre}`)),
+    ...i.modificadores.map((m) => textoMod(m)),
     ...(i.notas ? [`“${i.notas}”`] : []),
   ];
   const chip = conEstado

@@ -19,6 +19,9 @@ type Props = {
   publico?: boolean;
 };
 
+/** rodaja → rodajas, lonja → lonjas, porción → porciones */
+export const unidadPorcion = (nombre: string, n: number) => (n === 1 ? nombre : nombre === 'porción' ? 'porciones' : /[aeiou]$/i.test(nombre) ? `${nombre}s` : `${nombre}es`);
+
 function Contador({ valor, onCambio, max, min = 0, grande = false }: { valor: number; onCambio: (n: number) => void; max?: number; min?: number; grande?: boolean }) {
   const cls = `grid place-items-center rounded-full border border-gold/30 text-gold transition hover:bg-gold/15 disabled:opacity-30 ${grande ? 'h-12 w-12' : 'h-10 w-10'}`;
   return (
@@ -40,6 +43,11 @@ export function Configurador({ producto, categoria, moneda, asientos, asientoIni
   const [cantidad, setCantidad] = useState(1);
   const [asiento, setAsiento] = useState<number | null>(asientoInicial);
   const [sin, setSin] = useState<number[]>([]);
+  /** Porciones elegidas de los ingredientes a gusto (solo las que se cambiaron) */
+  const [porc, setPorc] = useState<Record<number, number>>({});
+  const ajustables = variante.ajustables ?? [];
+  const idsAjustables = new Set(ajustables.map((a) => a.id));
+  const removibles = variante.removibles.filter((r) => !idsAjustables.has(r.id));
   const [adic, setAdic] = useState<Record<number, number>>({});
   const [sel, setSel] = useState<Record<number, number>>({});
   const [notas, setNotas] = useState('');
@@ -52,6 +60,11 @@ export function Configurador({ producto, categoria, moneda, asientos, asientoIni
     let extra = 0;
     const d: string[] = [];
     for (const r of variante.removibles) if (sin.includes(r.id)) d.push(`SIN ${r.etiqueta}`);
+    for (const a of variante.ajustables ?? []) {
+      const n = porc[a.id];
+      if (n == null || n === a.porciones) continue;
+      d.push(n === 0 ? `SIN ${a.etiqueta}` : `↕ ${a.etiqueta}: ${n} ${unidadPorcion(a.nombre, n)} (${n < a.porciones ? 'menos' : 'extra'})`);
+    }
     for (const a of categoria.adicionales) {
       const n = adic[a.id] ?? 0;
       if (n) {
@@ -67,11 +80,12 @@ export function Configurador({ producto, categoria, moneda, asientos, asientoIni
       }
     }
     return { unitario: variante.precios[moneda] + extra, detalle: d };
-  }, [variante, categoria.adicionales, sin, adic, sel, moneda]);
+  }, [variante, categoria.adicionales, sin, porc, adic, sel, moneda]);
 
   const cambiarVariante = (id: number) => {
     setVId(id);
     setSin([]);
+    setPorc({});
     setSel({});
   };
 
@@ -79,6 +93,7 @@ export function Configurador({ producto, categoria, moneda, asientos, asientoIni
     onAgregar({
       clave: `${variante.id}-${Date.now()}`,
       producto, variante, cantidad, asiento, notas: notas.trim(), sin,
+      porciones: ajustables.filter((a) => porc[a.id] != null && porc[a.id] !== a.porciones).map((a) => ({ id: a.id, cantidad: porc[a.id] })),
       adicionales: Object.entries(adic).filter(([, n]) => n > 0).map(([id, n]) => ({ id: Number(id), cantidad: n })),
       seleccion: Object.entries(sel).filter(([, n]) => n > 0).map(([id, n]) => ({ insumo_id: Number(id), cantidad: n })),
       unitario, detalle,
@@ -151,11 +166,34 @@ export function Configurador({ producto, categoria, moneda, asientos, asientoIni
         )}
 
         {/* Quitar ingredientes */}
-        {variante.removibles.length > 0 && (
+        {ajustables.length > 0 && (
+          <section>
+            <h3 className="mb-2 text-xs tracking-wider text-gold uppercase">A tu gusto <span className="text-smoke normal-case">· menos o más de cada ingrediente</span></h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {ajustables.map((a) => {
+                const n = porc[a.id] ?? a.porciones;
+                const cambio = n !== a.porciones;
+                return (
+                  <div key={a.id} className={`flex items-center justify-between gap-2 rounded-2xl border p-3 ${n === 0 ? 'border-red-400/50 bg-red-500/10' : cambio ? 'border-sky-400/50 bg-sky-500/10' : 'border-gold/10'}`}>
+                    <div className="min-w-0">
+                      <p className={`truncate text-sm font-medium ${n === 0 ? 'text-red-200 line-through' : ''}`}>{a.etiqueta}</p>
+                      <p className={`text-xs ${n === 0 ? 'text-red-300' : cambio ? 'text-sky-200' : 'text-smoke'}`}>
+                        {n === 0 ? 'Sin' : `${n} ${unidadPorcion(a.nombre, n)}`}{cambio ? (n === 0 ? '' : n < a.porciones ? ' · menos' : ' · extra') : ' · normal'}
+                      </p>
+                    </div>
+                    <Contador valor={n} min={a.removible ? 0 : 1} max={a.maximo} onCambio={(v) => setPorc({ ...porc, [a.id]: v })} />
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {removibles.length > 0 && (
           <section>
             <h3 className="mb-2 text-xs tracking-wider text-gold uppercase">Ingredientes <span className="text-smoke normal-case">· toca para quitar</span></h3>
             <div className="flex flex-wrap gap-2">
-              {variante.removibles.map((r) => {
+              {removibles.map((r) => {
                 const quitado = sin.includes(r.id);
                 return (
                   <button key={r.id} onClick={() => setSin(quitado ? sin.filter((x) => x !== r.id) : [...sin, r.id])}

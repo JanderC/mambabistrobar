@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { CampoForm, type CampoCrud } from '@/components/admin/Crud';
 import { useSesion } from '@/components/admin/Sesion';
 import { Area, Boton, Campo, Cargando, Dato, Encabezado, ErrorCaja, Input, InputNum, Interruptor, Modal, Pestanas, Select, Tabla, Vacio, useAvisos, useDatos } from '@/components/admin/ui';
+import { ConteoFisico } from '@/components/admin/inventario/ConteoFisico';
 import { adm } from '@/lib/admin/api';
 import { type Moneda, dinero, numero } from '@/lib/admin/moneda';
 
@@ -44,6 +45,7 @@ export default function InventarioPage() {
   const [editar, setEditar] = useState<Record<string, any> | null>(null);
   const [mov, setMov] = useState<{ insumo: Insumo; tipo: 'entrada' | 'ajuste' | 'merma' | 'consumo_interno'; cantidad: number | null; en_presentacion: boolean; costo: number | null; proveedor: string; nota: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [conteo, setConteo] = useState(false);
   const avisos = useAvisos();
 
   const todos = insumos.datos ?? [];
@@ -159,8 +161,10 @@ export default function InventarioPage() {
           onCambio={(v) => { setArea(v); setCat('todas'); }}
           opciones={porArea.map((a) => ({ valor: a.id, etiqueta: a.nombre, cuenta: a.insumos }))}
         />
+        <Boton onClick={() => setConteo(true)}><ClipboardCheck size={16} /> Conteo de {area === 'general' ? 'bodega' : area}</Boton>
         {gestion && <Boton variante="oro" onClick={nuevoInsumo}><Plus size={16} /> Nuevo insumo</Boton>}
       </Encabezado>
+      {conteo && <ConteoFisico area={area} onCerrar={() => setConteo(false)} onGuardado={insumos.recargar} />}
 
       {/* Lo invertido en cada bolsa: lo que el dueño compara antes y después del fin de semana */}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">

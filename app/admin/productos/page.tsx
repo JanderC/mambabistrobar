@@ -10,7 +10,11 @@ import { adm } from '@/lib/admin/api';
 import { subirFoto } from '@/lib/admin/imagen';
 import { agrupar, dinero } from '@/lib/admin/moneda';
 
-type RecetaItem = { insumo_id: number | null; cantidad: number | null; removible: boolean; etiqueta: string | null; insumo?: string; unidad?: string };
+type RecetaItem = {
+  insumo_id: number | null; cantidad: number | null; removible: boolean; etiqueta: string | null; insumo?: string; unidad?: string;
+  /** A gusto: cuántas porciones trae normal (2 rodajas), máximo y nombre de la porción */
+  porciones?: number | null; max_porciones?: number | null; porcion_nombre?: string | null;
+};
 type Variante = {
   id?: number; presentacion: string; precio: number | null; precio_manual_usd: number | null; precio_manual_cop: number | null; precio_manual_ves: number | null;
   seleccion_categoria_insumo_id: number | null; seleccion_cantidad: number | null; receta: RecetaItem[];
@@ -246,13 +250,14 @@ function ListaProductos({ categorias, insumos, catsInsumo }: { categorias: Categ
                     {/* Receta */}
                     <div>
                       <p className="mb-2 text-xs text-smoke">
-                        Receta: lo que se descuenta del inventario al vender una unidad. Marca <b className="text-ivory">“Se puede quitar”</b> en los ingredientes que el cliente puede pedir <i>sin</i>.
+                        Receta: lo que se descuenta del inventario al vender una unidad. Marca <b className="text-ivory">“Se puede quitar”</b> en los ingredientes que el cliente puede pedir <i>sin</i>, y <b className="text-ivory">“A gusto”</b> en los que se piden por porciones (tomate: 2 rodajas, pero puede pedir 1 o 3): se descuenta exacto.
                       </p>
                       <div className="space-y-2">
                         {v.receta.map((r, k) => {
                           const ins = insumos.find((x) => x.id === r.insumo_id);
                           return (
-                            <div key={k} className="grid grid-cols-[1fr_90px_auto] items-center gap-2 sm:grid-cols-[1.4fr_100px_1fr_auto_auto]">
+                            <div key={k} className="rounded-xl border border-white/5 p-2">
+                            <div className="grid grid-cols-[1fr_90px_auto] items-center gap-2 sm:grid-cols-[1.4fr_100px_1fr_auto_auto]">
                               <Select value={r.insumo_id ?? ''} onChange={(e) => setR(i, k, { insumo_id: e.target.value ? Number(e.target.value) : null })}>
                                 <option value="">— Insumo —</option>
                                 {insumos.filter((x) => x.activo || x.id === r.insumo_id).map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
@@ -264,6 +269,22 @@ function ListaProductos({ categorias, insumos, catsInsumo }: { categorias: Categ
                               <Input className="col-span-2 sm:col-span-1" value={r.etiqueta ?? ''} onChange={(e) => setR(i, k, { etiqueta: e.target.value })} placeholder={r.removible ? 'Nombre que ve el cliente' : 'Etiqueta (opcional)'} />
                               <Interruptor activo={r.removible} onCambio={(b) => setR(i, k, { removible: b })} etiqueta={<span className="text-xs whitespace-nowrap">Se puede quitar</span>} />
                               <button onClick={() => setV(i, { receta: v.receta.filter((_, l) => l !== k) })} className="justify-self-end text-smoke hover:text-red-300" aria-label="Quitar línea"><Trash2 size={15} /></button>
+                            </div>
+                            {/* Porciones a gusto: el cliente pide 1 rodaja de tomate en vez de 2 y se descuenta exacto */}
+                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                              <Interruptor activo={!!r.porciones} onCambio={(b) => setR(i, k, b ? { porciones: 2, max_porciones: 4, porcion_nombre: 'rodaja' } : { porciones: null, max_porciones: null, porcion_nombre: null })}
+                                etiqueta={<span className="whitespace-nowrap text-smoke">A gusto (porciones)</span>} />
+                              {!!r.porciones && (
+                                <>
+                                  <span className="text-smoke">trae</span>
+                                  <div className="w-16"><InputNum valor={r.porciones} onCambio={(n) => setR(i, k, { porciones: n ? Math.round(n) : 1 })} className="!h-9" /></div>
+                                  <div className="w-28"><Input value={r.porcion_nombre ?? ''} onChange={(e) => setR(i, k, { porcion_nombre: e.target.value })} placeholder="rodaja" className="!h-9" /></div>
+                                  <span className="text-smoke">· máximo</span>
+                                  <div className="w-16"><InputNum valor={r.max_porciones ?? null} onCambio={(n) => setR(i, k, { max_porciones: n ? Math.round(n) : null })} className="!h-9" /></div>
+                                  {r.cantidad && r.porciones ? <span className="text-sky-200">= {Math.round((r.cantidad / r.porciones) * 1000) / 1000} {ins?.unidad ?? ''} por {r.porcion_nombre || 'porción'}</span> : null}
+                                </>
+                              )}
+                            </div>
                             </div>
                           );
                         })}
