@@ -9,7 +9,7 @@ type TabletFila = {
   id: number; nombre: string | null; mesa_id: number; mesa_numero: number; mesa_tipo: string; zona: string | null;
   ultima_conexion: string | null; bateria: number | null; cargando: boolean | null; version: string | null; en_linea: boolean; creada_por: string | null;
 };
-type Video = { id: number; youtube_id: string; titulo: string; canal: string | null; orden: number; activo: boolean };
+type Video = { id: number; youtube_id: string; titulo: string; canal: string | null; orden: number; activo: boolean; error: string | null };
 
 const hace = (iso: string | null) => {
   if (!iso) return 'nunca';
@@ -42,7 +42,7 @@ export function TabletsMesa({ ajustes, onAjuste }: { ajustes: Record<string, any
       avisos.ok(`Agregado: ${v.titulo}`);
     } catch (e) { avisos.error(e); } finally { setAgregando(false); }
   };
-  const cambiarVideo = async (v: Video, cambios: Partial<Video>) => {
+  const cambiarVideo = async (v: Video, cambios: Partial<Video> & { reintentar?: boolean }) => {
     try { await adm(`/tablets/videos/${v.id}`, { method: 'PATCH', body: cambios }); videos.recargar(); } catch (e) { avisos.error(e); }
   };
   const mover = async (i: number, d: -1 | 1) => {
@@ -106,7 +106,7 @@ export function TabletsMesa({ ajustes, onAjuste }: { ajustes: Record<string, any
       <Tarjeta className="p-5">
         <h2 className="mb-1 flex items-center gap-2 font-display text-xl text-gold-light"><Film size={20} /> Videos para niños</h2>
         <p className="mb-4 text-sm text-smoke">
-          Pega el enlace de un video de YouTube (de canales infantiles). Se ve dentro de la tablet con el reproductor oficial de YouTube; puede traer anuncios. Si el dueño del video no deja verlo fuera de YouTube, te avisamos.
+          Pega el enlace de un video de YouTube (de canales infantiles). Se ve dentro de la tablet con el reproductor oficial de YouTube; puede traer anuncios. Algunos canales no dejan ver sus videos fuera de YouTube: si pasa, la tablet lo salta solo y aquí lo verás marcado.
         </p>
         <div className="mb-4 flex flex-wrap gap-2">
           <Input className="min-w-64 flex-1" placeholder="https://www.youtube.com/watch?v=…" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && url.trim() && agregar()} />
@@ -123,6 +123,12 @@ export function TabletsMesa({ ajustes, onAjuste }: { ajustes: Record<string, any
                 <div className="min-w-0 flex-1">
                   <p className="line-clamp-2 text-sm leading-snug">{v.titulo}</p>
                   <p className="truncate text-xs text-smoke">{v.canal}</p>
+                  {v.error && (
+                    <p className="mt-1 text-xs text-red-300">
+                      ⚠ Una tablet no pudo reproducirlo: {v.error}. Si se repite, quítalo.{' '}
+                      <button onClick={() => cambiarVideo(v, { reintentar: true })} className="underline hover:text-red-200">Ya revisé</button>
+                    </p>
+                  )}
                   <div className="mt-1 flex items-center gap-1 text-xs">
                     <Interruptor activo={v.activo} onCambio={(a) => cambiarVideo(v, { activo: a })} />
                     <button onClick={() => mover(i, -1)} disabled={i === 0} className="rounded px-1.5 text-smoke hover:text-gold disabled:opacity-30" aria-label="Subir">↑</button>

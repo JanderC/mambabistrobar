@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="robots" content="noindex">
+  <title>Mamba · videos</title>
+  <!--
+    Reproductor de los videos para niños de la app «Mamba Mesa» (tablet de la mesa).
+    La tablet abre esta página del sitio de Mamba: así YouTube ve un sitio web normal que inserta el video
+    (si el reproductor se arma dentro de la app, YouTube lo bloquea con «error 150»).
+    La app la controla con window.mamba.* y recibe el estado por el canal «Mamba».
+  -->
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #p { position: absolute; inset: 0; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="p"></div>
+  <script>
+    var q = new URLSearchParams(location.search);
+    var player = null;
+    function enviar(o) { try { window.Mamba && Mamba.postMessage(JSON.stringify(o)); } catch (e) {} }
+    function onYouTubeIframeAPIReady() {
+      player = new YT.Player('p', {
+        videoId: q.get('v'),
+        playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, iv_load_policy: 3, disablekb: 1, fs: 0, hl: 'es', cc_load_policy: 0 },
+        events: {
+          onReady: function (e) { e.target.setVolume(Number(q.get('vol') || 60)); e.target.playVideo(); enviar({ t: 'listo' }); },
+          onStateChange: function (e) { enviar({ t: 'estado', v: e.data }); },
+          onError: function (e) { enviar({ t: 'error', v: e.data }); }
+        }
+      });
+    }
+    window.mamba = {
+      play: function () { player && player.playVideo(); },
+      pause: function () { player && player.pauseVideo(); },
+      vol: function (v) { player && player.setVolume(v); },
+      cargar: function (id) { player && player.loadVideoById(id); }
+    };
+  </script>
+  <script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
