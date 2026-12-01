@@ -361,6 +361,20 @@ function EnVivo() {
     }
     if (e.tipo === 'cobro' && e.accion === 'cobrado' && e.mesonero_id === usuario?.id && !cobra) avisos.ok(`✓ ${e.lugar}: cuenta cobrada en caja`);
     // Pedido de un cliente desde el QR de su mesa: lo atiende la barra (o caja / gerencia)
+    // Una mesa llama al mesonero: le suena a su mesonero; si no tiene o nadie respondió en 2 min, a todos
+    if (e.tipo === 'llamada' && ['nueva', 'repetida', 'escalada'].includes(e.accion)) {
+      const paraMi = e.mesonero_id === usuario?.id || (e.para_todos && (usuario?.rol === 'mesonero' || cobra));
+      if (!paraMi) return;
+      sonar('llamada');
+      avisos.info(`🔔 ${e.lugar} te llama: ${e.motivo}${e.accion === 'escalada' ? ' (nadie respondió)' : e.accion === 'repetida' ? ' (otra vez)' : ''}`, cobra ? '/admin' : undefined);
+      return;
+    }
+    // Licor pedido por el cliente: lo aprueba el mesonero de la mesa (o cualquiera si no tiene)
+    if (e.tipo === 'pedido_qr' && e.accion === 'nuevo' && e.con_licor && usuario?.rol === 'mesonero' && (!e.mesonero_id || e.mesonero_id === usuario.id)) {
+      sonar('qr');
+      avisos.info(`🍾 ${e.lugar} pidió licor desde ${e.tablet ? 'la tablet' : 'el QR'}: apruébalo en la app o en la barra`);
+      return;
+    }
     if (e.tipo === 'pedido_qr' && e.accion === 'nuevo' && cobra) {
       sonar('qr');
       if (!enTablero) avisos.info(`📱 ${e.lugar}${e.cliente ? ` · ${e.cliente}` : ''} pidió desde el QR (${e.items} ${e.items === 1 ? 'producto' : 'productos'}). Confírmalo aquí.`, '/admin');

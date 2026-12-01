@@ -16,6 +16,8 @@ export type PedidoQR = {
   mesa_numero: number; mesa_nombre: string | null; mesa_tipo: string; zona: string | null; cuentas_abiertas: CuentaMesa[];
   /** Lo que eligió el cliente: cuenta aparte (clientes nuevos) o sumarse a una cuenta abierta */
   cuenta_nueva?: boolean; cuenta_destino?: number | null; destino_numero?: string | null;
+  /** Trae licor (lo aprueba el mesonero) · llegó desde la tablet de la mesa */
+  con_licor?: boolean; desde_tablet?: boolean; mesonero_id?: number | null;
 };
 
 const MOTIVOS = ['Se agotó, ¿quieres otra cosa?', 'Ya te lo tomó tu mesero', 'Pedido repetido', 'La cocina ya cerró'];

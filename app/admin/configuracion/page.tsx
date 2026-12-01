@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Area, Boton, Campo, Cargando, Encabezado, Input, InputNum, Interruptor, Pestanas, Select, Tarjeta, useAvisos, useDatos } from '@/components/admin/ui';
 import { PanelImpresora } from '@/components/admin/ImpresoraComandas';
+import { TabletsMesa } from '@/components/admin/TabletsMesa';
 import { adm } from '@/lib/admin/api';
 import { API_URL } from '@/lib/api';
 
@@ -10,11 +11,11 @@ const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', '
 type Horario = { dia_semana: number; abierto: boolean; hora_apertura: string | null; hora_cierre: string | null; cierre_cocina: string | null; cierre_barra: string | null; nota: string | null };
 
 export default function ConfiguracionPage() {
-  const [tab, setTab] = useState<'sistema' | 'local' | 'horarios' | 'impresora'>('sistema');
+  const [tab, setTab] = useState<'sistema' | 'local' | 'horarios' | 'impresora' | 'tablets'>('sistema');
   // Enlace directo: /admin/configuracion?tab=impresora
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'impresora' || t === 'local' || t === 'horarios') setTab(t);
+    if (t === 'impresora' || t === 'local' || t === 'horarios' || t === 'tablets') setTab(t);
   }, []);
   const ajustes = useDatos<Record<string, any>>('/config/ajustes');
   const [a, setA] = useState<Record<string, any> | null>(null);
@@ -53,7 +54,7 @@ export default function ConfiguracionPage() {
   return (
     <div className="max-w-4xl">
       <Encabezado titulo="Configuración" descripcion="Reglas del sistema y datos que se muestran en el sitio web.">
-        <Pestanas valor={tab} onCambio={setTab} opciones={[{ valor: 'sistema', etiqueta: 'Sistema' }, { valor: 'local', etiqueta: 'Datos del local' }, { valor: 'horarios', etiqueta: 'Horarios' }, { valor: 'impresora', etiqueta: '🖨️ Impresora' }]} />
+        <Pestanas valor={tab} onCambio={setTab} opciones={[{ valor: 'sistema', etiqueta: 'Sistema' }, { valor: 'local', etiqueta: 'Datos del local' }, { valor: 'horarios', etiqueta: 'Horarios' }, { valor: 'impresora', etiqueta: '🖨️ Impresora' }, { valor: 'tablets', etiqueta: '📱 Tablets de mesa' }]} />
       </Encabezado>
 
       {tab === 'impresora' && (
@@ -62,6 +63,18 @@ export default function ConfiguracionPage() {
           <p className="mb-4 text-sm text-smoke">Vincula una o varias JALPOS (u otras ESC/POS de 80 o 58 mm) a este computador: por ejemplo una en la barra para los licores y los tickets, y otra para la cocina. Cada comanda sale por la impresora de su estación.</p>
           <PanelImpresora />
         </Tarjeta>
+      )}
+
+      {tab === 'tablets' && (
+        <div className="max-w-3xl">
+          <TabletsMesa ajustes={a} onAjuste={async (k, v) => {
+            try {
+              const nuevos = await adm<Record<string, any>>('/config/ajustes', { method: 'PUT', body: { [k]: v } });
+              setA({ ...a, ...nuevos });
+              avisos.ok('Guardado');
+            } catch (e) { avisos.error(e); }
+          }} />
+        </div>
       )}
 
       {tab === 'sistema' && (

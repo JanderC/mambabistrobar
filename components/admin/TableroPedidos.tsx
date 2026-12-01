@@ -1,7 +1,7 @@
 'use client';
 
 import { textoMod } from '@/lib/admin/modificadores';
-import { BellRing, Check, ChefHat, ChevronRight, Clock, Flame, Martini, Printer, QrCode, Send, UserRound, Wallet, X, Zap } from 'lucide-react';
+import { BellRing, Check, Footprints, Hand, ChefHat, ChevronRight, Clock, Flame, Martini, Printer, QrCode, Send, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useSesion } from '@/components/admin/Sesion';
@@ -38,6 +38,9 @@ function agrupar(items: Item[]): Pedido[] {
   return [...m.values()].sort((a, b) => a.desde.localeCompare(b.desde));
 }
 
+/** Una mesa llamó al mesonero (tablet o QR) */
+type Llamada = { id: number; mesa_numero: number; mesa_tipo: string; motivo: string; estado: 'pendiente' | 'en_camino'; escalada: boolean; veces: number; mesonero: string | null; por: string | null; creada_en: string };
+
 const minutos = (iso: string) => (Date.now() - new Date(iso).getTime()) / 60_000;
 /** «cocina», «barra» o «cocina y barra» según lo que lleva el pedido */
 const destinoTexto = (est: string[]) => (est.includes('cocina') && est.includes('barra') ? 'cocina y barra' : est.includes('cocina') ? 'cocina' : 'barra');
@@ -70,9 +73,11 @@ export function TableroPedidos() {
   const [cobrar, setCobrar] = useState<Cuenta | null>(null);
   const [, tic] = useState(0);
 
-  const recargarTodo = () => { qr.recargar(); porEnviar.recargar(); comandas.recargar(); cola.recargar(); };
+  const llamadas = useDatos<Llamada[]>('/llamadas', 30_000);
+  const recargarTodo = () => { qr.recargar(); porEnviar.recargar(); comandas.recargar(); cola.recargar(); llamadas.recargar(); };
   useVivo((e) => {
     if (['pedido', 'comanda', 'pedido_qr', 'cuenta', 'cobro', 'reconectado'].includes(e.tipo)) recargarTodo();
+    if (e.tipo === 'llamada') llamadas.recargar();
   });
   useEffect(() => {
     const id = setInterval(() => tic((n) => n + 1), 30_000);
@@ -164,6 +169,29 @@ export function TableroPedidos() {
 
   return (
     <div>
+      {/* ============================================================ Mesas que llaman al mesonero */}
+      {!!llamadas.datos?.length && (
+        <div className="mb-3 flex flex-wrap gap-2">
+          {llamadas.datos.map((l) => (
+            <div key={l.id} className={`flex min-w-64 flex-1 items-center gap-3 rounded-2xl border-2 px-3 py-2 ${l.estado === 'en_camino' ? 'border-venom/40 bg-venom/5' : 'animate-pulse border-red-400/70 bg-red-500/10'}`}>
+              <Hand size={22} className={l.estado === 'en_camino' ? 'text-venom' : 'text-red-300'} />
+              <div className="min-w-0 flex-1">
+                <p className="font-display text-lg leading-tight">{l.mesa_tipo === 'barra' ? 'Barra' : `Mesa ${l.mesa_numero}`} llama{l.veces > 1 ? ` (×${l.veces})` : ''}</p>
+                <p className="truncate text-xs text-smoke">
+                  {l.motivo} · {hace(l.creada_en)}
+                  {l.estado === 'en_camino' ? ` · va ${l.por}` : l.escalada ? ' · a todos' : l.mesonero ? ` · avisado ${l.mesonero}` : ''}
+                </p>
+              </div>
+              {l.estado === 'pendiente' ? (
+                <Boton variante="oro" cargando={ocupado === `ll-${l.id}`} onClick={() => hacer(`ll-${l.id}`, () => adm(`/llamadas/${l.id}/voy`, { method: 'POST' }), 'La mesa ve que vas en camino')}><Footprints size={16} /> Voy</Boton>
+              ) : (
+                <Boton cargando={ocupado === `ll-${l.id}`} onClick={() => hacer(`ll-${l.id}`, () => adm(`/llamadas/${l.id}/atendida`, { method: 'POST' }))}><Check size={16} /> Atendida</Boton>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* ============================================================ El camino: 4 pasos con su cantidad */}
       <div className="mb-2 grid grid-cols-2 gap-2 lg:grid-cols-4">
         {PASOS.map((p, k) => (
@@ -213,7 +241,8 @@ export function TableroPedidos() {
                 const est = [...new Set(f.p.resumen.map((l) => l.estacion))];
                 return (
                   <Tarjeta key={`qr-${f.p.id}`} color="sky" numero={k + 1} lugar={f.p.mesa_tipo === 'barra' ? 'Barra' : `Mesa ${f.p.mesa_numero}`} cliente={f.p.nombre_cliente}
-                    etiqueta={<><QrCode size={12} /> Pidió el cliente por QR · {dinero(f.p.total, f.p.moneda)}</>} desde={f.p.creado_en}>
+                    etiqueta={<><QrCode size={12} /> Pidió el cliente {f.p.desde_tablet ? 'en la tablet' : 'por QR'} · {dinero(f.p.total, f.p.moneda)}</>} desde={f.p.creado_en}>
+                    {f.p.con_licor && <p className="mb-1.5 rounded-lg bg-gold/15 px-2 py-1 text-xs font-semibold text-gold-light">🍾 Licor: confírmalo con la mesa (lo aprueba el mesonero)</p>}
                     {f.p.cuenta_nueva ? <p className="mb-1.5 rounded-lg bg-orange-500/15 px-2 py-1 text-xs font-semibold text-orange-200">Clientes nuevos · cuenta aparte</p>
                       : f.p.destino_numero ? <p className="mb-1.5 rounded-lg bg-venom/15 px-2 py-1 text-xs text-venom">Se suma a {f.p.destino_numero}</p>
                       : f.p.cuentas_abiertas.length === 1 ? <p className="mb-1.5 rounded-lg bg-white/5 px-2 py-1 text-xs text-smoke">Va a {f.p.cuentas_abiertas[0].numero}{f.p.cuentas_abiertas[0].nombre_cliente ? ` · ${f.p.cuentas_abiertas[0].nombre_cliente}` : ''}</p> : null}

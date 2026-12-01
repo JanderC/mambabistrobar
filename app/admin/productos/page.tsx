@@ -23,7 +23,7 @@ type Producto = {
   id?: number; nombre: string; categoria_id: number | null; categoria?: string; icono?: string; descripcion: string | null; ingredientes: string[]; etiquetas: string[];
   imagen_url: string | null; moneda_base: string; destacado: boolean; disponible: boolean; visible_web: boolean; visible_pos: boolean; orden: number; variantes: Variante[];
 };
-type Categoria = { id: number; nombre: string; descripcion: string | null; tipo: string; estacion: string; icono: string | null; orden: number; activo: boolean; productos: number };
+type Categoria = { id: number; nombre: string; descripcion: string | null; tipo: string; estacion: string; icono: string | null; orden: number; activo: boolean; productos: number; con_alcohol: boolean };
 type Adicional = { id: number; nombre: string; precio: number; moneda_base: string; precio_manual_usd: number | null; precio_manual_cop: number | null; precio_manual_ves: number | null; insumo_id: number | null; insumo: string | null; unidad: string | null; cantidad_insumo: number; orden: number; activo: boolean; categorias: number[] };
 type Insumo = { id: number; nombre: string; unidad: string; activo: boolean };
 type CatInsumo = { id: number; nombre: string };
@@ -50,10 +50,11 @@ export default function ProductosPage() {
       {tab === 'categorias' && (
         <Crud<Categoria>
           sinEncabezado titulo="Categoría" ruta="/catalogo/categorias" textoNuevo="Nueva categoría"
-          nuevo={{ nombre: '', descripcion: '', tipo: 'bebida', estacion: 'barra', icono: '', orden: 10, activo: true }}
+          nuevo={{ nombre: '', descripcion: '', tipo: 'bebida', estacion: 'barra', icono: '', orden: 10, activo: true, con_alcohol: true }}
           columnas={[
             { titulo: 'Categoría', celda: (c) => <span className="font-medium">{c.icono} {c.nombre}</span> },
             { titulo: 'Se prepara en', celda: (c) => <Insignia color={c.estacion === 'cocina' ? 'oro' : 'verde'}>{c.estacion === 'cocina' ? '👨‍🍳 Cocina' : '🍸 Barra'}</Insignia> },
+            { titulo: 'Alcohol', celda: (c) => (c.con_alcohol ? <Insignia color="oro">🍾 Lo aprueba el mesonero</Insignia> : <span className="text-smoke">—</span>) },
             { titulo: 'Productos', celda: (c) => c.productos, alinear: 'centro' },
             { titulo: 'Orden', celda: (c) => c.orden, alinear: 'centro' },
             { titulo: 'Estado', celda: (c) => (c.activo ? <Insignia color="verde">Activa</Insignia> : <Insignia color="rojo">Oculta</Insignia>) },
@@ -63,6 +64,7 @@ export default function ProductosPage() {
             { nombre: 'icono', etiqueta: 'Emoji', placeholder: '🍔' },
             { nombre: 'tipo', etiqueta: 'Tipo', tipo: 'select', opciones: [{ valor: 'bebida', etiqueta: 'Bebida' }, { valor: 'comida', etiqueta: 'Comida' }, { valor: 'combo', etiqueta: 'Combo' }] },
             { nombre: 'estacion', etiqueta: 'Dónde se prepara', tipo: 'select', opciones: [{ valor: 'barra', etiqueta: 'Barra' }, { valor: 'cocina', etiqueta: 'Cocina' }], ayuda: 'A esa pantalla de comandas llegan sus pedidos.' },
+            { nombre: 'con_alcohol', etiqueta: 'Lleva alcohol', tipo: 'si_no', ayuda: 'Lo que el cliente pide de esta categoría desde el QR o la tablet espera a que el mesonero lo apruebe.' },
             { nombre: 'descripcion', etiqueta: 'Descripción (web)', tipo: 'area' },
             { nombre: 'orden', etiqueta: 'Orden', tipo: 'numero' },
             { nombre: 'activo', etiqueta: 'Activa', tipo: 'si_no' },

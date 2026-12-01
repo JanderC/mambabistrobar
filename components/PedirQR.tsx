@@ -22,6 +22,8 @@ type Linea = { nombre: string; presentacion: string | null; cantidad: number; de
 type EstadoItem = 'pendiente' | 'preparando' | 'listo' | 'entregado';
 type MiPedido = {
   id: number; estado: 'pendiente' | 'aceptado' | 'rechazado'; motivo: string | null; resumen: Linea[]; total: number; moneda: Moneda; creado_en: string;
+  /** Bebidas con alcohol: van aparte y las confirma el mesonero */
+  con_licor?: boolean;
   /** Ya aceptado: cada producto con su estado en cocina / barra */
   items?: { nombre: string; presentacion: string | null; cantidad: number; estado: EstadoItem; estacion: string }[];
 };
@@ -212,12 +214,27 @@ export function PedirQR({ token }: { token: string }) {
   // «Pedir la cuenta»: le llega a caja / barra al instante
   const [cuenta, setCuenta] = useState<{ cargando: boolean; mensaje: string | null; error: boolean }>({ cargando: false, mensaje: null, error: false });
   const [verCuenta, setVerCuenta] = useState(false);
+  // «Llamar al mesero»: le suena en su teléfono con el número de la mesa
+  const [llamando, setLlamando] = useState(false);
+  const [llamada, setLlamada] = useState<{ texto: string; error: boolean } | null>(null);
+  const llamar = async () => {
+    setLlamando(true);
+    try {
+      await api(`${token}/llamar`, { motivo: 'Necesito algo' });
+      setLlamada({ texto: '🔔 Listo: ya le avisamos a tu mesero. En un momento viene.', error: false });
+    } catch (e) {
+      setLlamada({ texto: (e as Error).message, error: true });
+    } finally {
+      setLlamando(false);
+      setTimeout(() => setLlamada(null), 6000);
+    }
+  };
   const cargarCuenta = useCallback(() => api<DatosCuenta>(`${token}/cuenta?ids=${leerIds().join(',')}`), [token, leerIds]);
   const enviar = async () => {
     setEnviando(true);
     setErrorEnvio(null);
     try {
-      const p = await api<MiPedido>(`${token}/pedidos`, {
+      const p = await api<MiPedido & { ids?: number[]; pedidos?: MiPedido[] }>(`${token}/pedidos`, {
         nombre_cliente: nombre.trim() || null,
         nota: nota.trim() || null,
         items: carrito.map((b) => ({ variante_id: b.variante.id, cantidad: b.cantidad, notas: b.notas || null, sin: b.sin, porciones: b.porciones ?? [], adicionales: b.adicionales, seleccion: b.seleccion })),
@@ -227,7 +244,8 @@ export function PedirQR({ token }: { token: string }) {
         whatsapp: avisarWa && whatsapp.trim() ? whatsapp.trim() : null,
       });
       try {
-        localStorage.setItem(clave, JSON.stringify([p.id, ...leerIds()].slice(0, 20)));
+        // Si llevaba licor, llegan dos pedidos (comida y licor por separado): se siguen los dos
+        localStorage.setItem(clave, JSON.stringify([...(p.ids ?? [p.id]), ...leerIds()].slice(0, 20)));
         if (nombre.trim()) localStorage.setItem('mamba_qr_nombre', nombre.trim());
         if (avisarWa && whatsapp.trim()) localStorage.setItem('mamba_qr_whatsapp', whatsapp.trim());
         // Lo pedido, para «Pedir lo mismo otra vez» con un toque
@@ -236,7 +254,7 @@ export function PedirQR({ token }: { token: string }) {
         const ids = Object.keys(rondas).map(Number).sort((a, b) => b - a).slice(0, 10);
         localStorage.setItem(`${clave}_rondas`, JSON.stringify(Object.fromEntries(ids.map((i) => [i, rondas[i]]))));
       } catch { /* sin almacenamiento: igual se ve el estado mientras la página siga abierta */ }
-      setMisPedidos((m) => [p, ...m]);
+      setMisPedidos((m) => [...(p.pedidos ?? [p]), ...m]);
       setCarrito([]);
       setNota('');
       setVerCarrito(false);
@@ -287,6 +305,10 @@ export function PedirQR({ token }: { token: string }) {
             <p className="truncate font-display text-lg leading-tight">{carta.local.nombre}</p>
             <p className="text-xs text-smoke">Carta digital · pide desde tu mesa</p>
           </div>
+          <button onClick={llamar} disabled={llamando} className="grid h-12 shrink-0 place-items-center rounded-2xl border border-gold/30 px-2.5 text-gold-light active:bg-gold/10 disabled:opacity-50" aria-label="Llamar al mesero">
+            {llamando ? <Loader2 size={18} className="animate-spin" /> : <BellRing size={18} />}
+            <span className="text-[9px] leading-none">Mesero</span>
+          </button>
           <div className="shrink-0 rounded-2xl border border-gold/40 bg-gold/10 px-3 py-1.5 text-center">
             <p className="text-[9px] tracking-widest text-gold uppercase">{carta.mesa.lugar.startsWith('Mesa') ? 'Mesa' : 'Tu lugar'}</p>
             <p className="font-display text-xl leading-none text-gold-light">{carta.mesa.lugar.startsWith('Mesa') ? carta.mesa.numero : carta.mesa.lugar}</p>
@@ -581,6 +603,11 @@ export function PedirQR({ token }: { token: string }) {
       )}
 
       {/* ------------------------------------------------------------ Seguimiento justo después de enviar */}
+      {llamada && (
+        <div className={`fixed inset-x-4 top-24 z-50 mx-auto max-w-md rounded-2xl border px-4 py-3 text-center text-sm shadow-2xl ${llamada.error ? 'border-red-400/40 bg-[#2a0c0c] text-red-200' : 'border-venom/40 bg-[#062218] text-venom'}`} role="status">
+          {llamada.texto}
+        </div>
+      )}
       {seguimiento && (
         <Modal titulo={seguimiento.estado === 'pendiente' ? '¡Pedido enviado!' : seguimiento.estado === 'aceptado' ? ETAPAS[etapa(seguimiento)] : 'No pudimos tomar tu pedido'} onCerrar={() => setRecienEnviado(null)} ancho="max-w-md"
           pie={<Boton variante="oro" tam="lg" className="w-full" onClick={() => setRecienEnviado(null)}>{seguimiento.estado === 'rechazado' ? 'Entendido' : 'Seguir viendo la carta'}</Boton>}>
@@ -591,6 +618,9 @@ export function PedirQR({ token }: { token: string }) {
                 <p className="mt-4 text-lg">La barra está revisando tu pedido</p>
                 <p className="mt-1 text-sm text-smoke">Esta pantalla se actualiza sola. No hace falta enviarlo otra vez.</p>
               </>
+            )}
+            {misPedidos.some((x) => x.con_licor && x.estado === 'pendiente') && (
+              <p className="mt-4 rounded-2xl border border-gold/30 bg-gold/10 px-3 py-2.5 text-sm text-gold-light">🍾 Las bebidas con alcohol las confirma tu mesero en la mesa. Lo demás ya va en camino.</p>
             )}
             {seguimiento.estado === 'aceptado' && <Seguimiento p={seguimiento} grande />}
             {avisoWa && seguimiento.estado !== 'rechazado' && (

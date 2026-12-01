@@ -14,7 +14,10 @@ export type EventoVivo =
   | { tipo: 'comanda'; estado: string; items: { id: number; nombre: string; cantidad: number; cuenta_id: number; lugar: string; cliente: string | null; mesonero_id: number | null; estacion: string }[] }
   | { tipo: 'cobro'; accion: 'solicitado' | 'cancelado' | 'cobrado'; cuenta_id: number; numero: string; lugar: string; cliente: string | null; mesonero: string | null; mesonero_id: number | null }
   | { tipo: 'cuenta'; accion: string; cuenta_id: number; mesonero_id?: number | null; lugar?: string; cliente?: string | null }
-  | { tipo: 'pedido_qr'; accion: 'nuevo' | 'aceptado' | 'rechazado'; id: number; mesa_id: number; lugar: string; cliente: string | null; items: number; total: number; moneda: string; cuenta_id?: number | null }
+  | { tipo: 'pedido_qr'; accion: 'nuevo' | 'aceptado' | 'rechazado'; id: number; mesa_id: number; lugar: string; cliente: string | null; items: number; total: number; moneda: string; cuenta_id?: number | null;
+      /** Trae licor: lo aprueba el mesonero de la mesa */ con_licor?: boolean; mesonero_id?: number | null; tablet?: boolean }
+  /** Una mesa llama al mesonero desde su tablet o el QR */
+  | { tipo: 'llamada'; accion: 'nueva' | 'repetida' | 'escalada' | 'en_camino' | 'atendida' | 'cancelada'; id: number; mesa_id: number; lugar: string; motivo: string; mesonero_id: number | null; para_todos: boolean; por?: string | null }
   | { tipo: 'whatsapp'; accion: 'conexion'; estado: string }
   | { tipo: 'whatsapp'; accion: 'mensaje'; jid: string; de_mi: boolean; texto: string; nuevo: boolean }
   | { tipo: 'whatsapp'; accion: 'estado'; jid: string; wa_id: string; estado: string }
@@ -151,7 +154,8 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pointerdown', desbloquear, { passive: true });
 }
 
-const TONOS: Record<'pedido' | 'listo' | 'cobro' | 'qr', number[]> = {
+const TONOS: Record<'pedido' | 'listo' | 'cobro' | 'qr' | 'llamada', number[]> = {
+  llamada: [1319, 988, 1319, 988, 1319], // timbre insistente: una mesa llama al mesonero
   qr: [784, 988, 1175, 988], // cuatro notas: un cliente pidió desde el QR de su mesa
   pedido: [880, 1175],        // dos notas ascendentes: llegó comanda
   listo: [1047, 1319, 1568],  // tres: plato listo para llevar
